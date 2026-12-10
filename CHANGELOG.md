@@ -2,6 +2,13 @@
 
 All notable user-facing changes to AI Limit are documented here.
 
+## 0.3.39
+
+- macOS adds 15 interface languages, browser account selection, mail notifications, and model pricing.
+- The installer includes optional AI Direct Connection Protection, disabled on first install.
+- The command-line tool run from source can list signed-in accounts, compare model prices, and configure macOS mail notifications.
+- Windows downloads remain on v0.3.27.
+
 ## 0.3.27 - 2026-08-05
 
 ### Added

@@ -9,6 +9,7 @@
 dylib，导致 bundle 运行时找不到符号。homebrew / python.org 的 Python 用
 系统级 libsqlite3、libssl 等，可以直接打包成可分发的 .app。
 """
+import os
 import sys
 import pathlib
 
@@ -18,20 +19,30 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 from setuptools import setup
 
 APP = ["ai-limit-app.py"]
+resources = ["ai-limit-updater.sh"]
+vendored_guard = pathlib.Path(__file__).with_name("ai_guard.py")
+component = os.environ.get("AI_LIMIT_AI_GUARD_SCRIPT")
+if component or vendored_guard.is_file():
+    script = pathlib.Path(component or vendored_guard).resolve(strict=True)
+    if script.name != "ai_guard.py" or not script.is_file():
+        raise ValueError("AI_LIMIT_AI_GUARD_SCRIPT must point to ai_guard.py")
+    resources.append(str(script))
+
 OPTIONS = {
     "argv_emulation": False,
     "iconfile": "ai-limit.icns",
-    "packages": ["rumps", "browser_cookie3", "Cryptodome"],
+    # ai_limit_i18n：可选语言在 locales/ 下按需动态 import，必须整包带上
+    "packages": ["rumps", "browser_cookie3", "Cryptodome", "keyring", "ai_limit_i18n"],
     "includes": ["usage"],
-    "resources": ["ai-limit-updater.sh"],  # 一键更新 helper 脚本，随 App 一起签名封印
+    "resources": resources,
     "plist": {
         "LSUIElement": True,                          # 不在 Dock 显示
         "CFBundleName": "AI Limit",
         "CFBundleDisplayName": "AI Limit",
         "CFBundleExecutable": "ai-limit",             # 保持可执行文件名/进程名稳定，不随显示名变化
         "CFBundleIdentifier": "com.zhuchenxi.ai-limit",
-        "CFBundleVersion": "0.3.28",
-        "CFBundleShortVersionString": "0.3.28",
+        "CFBundleVersion": "0.3.39",
+        "CFBundleShortVersionString": "0.3.39",
         "NSHumanReadableCopyright": "© 2026 zhuchenxi",
     },
 }

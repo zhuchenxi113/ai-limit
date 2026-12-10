@@ -11,19 +11,13 @@ def _match(path: Path, pattern: str) -> str:
     return match.group(1)
 
 
-def test_release_versions_match_across_platforms() -> None:
+def test_macos_release_versions_match() -> None:
     application_version = _match(
         ROOT / "usage.py", r'^__version__ = "([^"]+)"$'
-    )
-    windows_version = _match(
-        ROOT / "menubar" / "windows" / "installer.iss",
-        r'^#define AppVersion "([^"]+)"$',
     )
     macos_versions = re.findall(
         r'"CFBundle(?:ShortVersionString|Version)": "([^"]+)"',
         (ROOT / "menubar" / "setup.py").read_text(encoding="utf-8"),
     )
 
-    assert application_version == "0.3.28"
-    assert windows_version == application_version
     assert macos_versions == [application_version, application_version]

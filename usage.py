@@ -10,6 +10,7 @@ usage.py — 查看 Claude Code + CodeX 本周 token 消耗与额度状态
 import argparse
 import base64
 import functools
+import html
 import datetime
 import locale as _locale
 import os
@@ -25,6 +26,8 @@ import sys
 import threading
 import time
 
+import ai_limit_i18n as _i18n
+
 IS_WINDOWS = sys.platform == "win32"
 IS_MACOS = sys.platform == "darwin"
 
@@ -32,9 +35,10 @@ CLAUDE_BASE = pathlib.Path.home() / ".claude" / "projects"
 CODEX_BASE = pathlib.Path.home() / ".codex" / "sessions"
 _CODEX_WINDOW_CACHE = pathlib.Path.home() / ".codex_window_cache"
 _MENUBAR_HISTORY_PATH = pathlib.Path.home() / ".ai-limit-menubar-history.jsonl"
+_MAIL_DIAGNOSTICS_PATH = pathlib.Path.home() / ".ai-limit-mail-diagnostics.jsonl"
 TZ_LOCAL = datetime.datetime.now().astimezone().tzinfo
 TZ_ABBR  = datetime.datetime.now().astimezone().strftime('%Z')
-__version__ = "0.3.28"
+__version__ = "0.3.39"
 
 # ── 外观配置（可直接修改） ────────────────────────────────────────────────────
 WARN_THRESHOLD = 20    # 剩余低于此值（%）显示黄色
@@ -137,35 +141,10 @@ REMOTE_TIMEOUT_SEC = 15
 CLAUDE_WEB_TIMEOUT_SEC = 15
 
 
-_ZH_TRADITIONAL_REGIONS = ("tw", "hk", "mo")
-_ZH_SIMPLIFIED_REGIONS = ("cn", "sg")
-
-
 def _classify_lang_tag(tag: str) -> str:
-    """把语言标签 / locale 字符串 / Windows 本地化显示名分成三态：
-    "zh-Hans"（简体）/ "zh-Hant"（繁体）/ "en"。
-
-    输入格式不统一（env var 可能是 "zh-Hant"、POSIX locale 可能是 "zh_TW.UTF-8"、
-    Windows locale.getlocale() 可能是 "Chinese (Traditional)_Taiwan" 这种本地化
-    显示名），所以用子串匹配而不是严格的 endswith。地区码分不清简繁时，保持
-    改造前的默认行为——当成简体。
-    """
-    lower = tag.lower()
-    if not (lower.startswith("zh") or "chinese" in lower):
-        return "en"
-    # BCP-47 缩写（hant/hans）和 Windows 本地化显示名里拼出来的英文单词
-    # （"Chinese (Traditional)_Taiwan"）都要认，两种格式都真实出现过。
-    if "hant" in lower or "traditional" in lower:
-        return "zh-Hant"
-    if "hans" in lower or "simplified" in lower:
-        return "zh-Hans"
-    for region in _ZH_TRADITIONAL_REGIONS:
-        if region in lower:
-            return "zh-Hant"
-    for region in _ZH_SIMPLIFIED_REGIONS:
-        if region in lower:
-            return "zh-Hans"
-    return "zh-Hans"
+    """把语言标签 / locale 字符串 / Windows 本地化显示名归到 15 种语言之一，
+    规则见 ai_limit_i18n.classify_lang_tag（中文分简繁，认不出给 "en"）。"""
+    return _i18n.classify_lang_tag(tag)
 
 
 def _windows_ui_language_tag():
@@ -231,18 +210,16 @@ def _detect_lang() -> str:
 LANG = _detect_lang()
 
 
-def t(zh_hans: str, zh_hant: str, en: str) -> str:
-    if LANG == "zh-Hant":
-        return zh_hant
-    if LANG == "zh-Hans":
-        return zh_hans
-    return en
+def t(zh_hans: str, zh_hant: str, en: str, **fmt) -> str:
+    """按 CLI 语言取文案；简繁英以外的语言用英文原文查 ai_limit_i18n 的译文表。
+    带变量的文案写模板 + 关键字参数，不写 f-string（见 ai_limit_i18n 模块说明）。"""
+    return _i18n.tr(LANG, zh_hans, zh_hant, en, **fmt)
 
 
 # ── 工具函数 ─────────────────────────────────────────────────────────────────
 
 CLAUDE_USAGE_URL = "https://claude.ai/settings/usage"
-CODEX_USAGE_URL = "https://chatgpt.com/codex/cloud/settings/analytics"
+CODEX_USAGE_URL = "https://chatgpt.com/settings/usage"
 
 # Statuspage.io 官方公开只读 API，无需鉴权；components.json 是全量组件列表
 # （summary.json 只含 showcase=true 的组件，OpenAI 的 CLI/App 这些不在其中）
@@ -421,8 +398,19 @@ def fmt_timezone(dt: datetime.datetime = None) -> str:
     实测复现）。所以 Windows 上 zh-Hant 改走跟 en 一样的数字 UTC 偏移，
     绕开 OS 文本；zh-Hans 和 macOS 的 OS 原生文本本身跟场景一致，继续沿用。
     """
-    if LANG != "en" and not (LANG == "zh-Hant" and IS_WINDOWS):
+    if LANG == "zh-Hans" or (LANG == "zh-Hant" and not IS_WINDOWS):
         return TZ_ABBR
+    # en 和 2026-10-11 新增的 12 种语言同理：OS 时区文本跟随系统区域设置，
+    # 不一定是用户选的语言，统一用数字偏移。
+    return _utc_offset_label(dt)
+
+
+def _utc_offset_label(dt: datetime.datetime = None) -> str:
+    """无歧义的数字 UTC 偏移标签（如 "UTC+08:00"），跟 fmt_timezone 里 en 分支
+    是同一段逻辑，抽出来单独给 mail_fmt_reset_dt() 复用——"CST" 这类三字母缩写
+    在国际上不唯一（中国标准时间/美国中部时间/古巴标准时间等都叫 CST），
+    邮件是会被转发、脱离原上下文阅读的产物，不能像 CLI 那样假设"读的人
+    肯定在这台机器本地时区"，所以邮件里的时间不分语言，一律标数字偏移。"""
     value = dt or datetime.datetime.now(TZ_LOCAL)
     offset = value.utcoffset()
     if offset is None:
@@ -433,10 +421,46 @@ def fmt_timezone(dt: datetime.datetime = None) -> str:
     return f"UTC{sign}{hours:02d}:{minutes:02d}"
 
 
+_MAIL_ZH_WEEKDAYS = "一二三四五六日"
+_MAIL_EN_WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+
+def mail_fmt_reset_dt(dt: datetime.datetime, lang: str = "zh-Hans") -> str:
+    """邮件正文专用的时间格式化：跟 fmt_dt 一样是本机（用户设备）当前所在
+    时区的本地时间——不是固定 UTC+00:00，"结合用户所在地时区"这件事已经
+    做到了；跟 fmt_dt/menubar 的 _fmt_reset_dt 比有两处刻意不同：
+
+    1. 时区标签一律用数字 UTC 偏移，不看语言（原因见 _utc_offset_label）。
+    2. 星期用字面星期几（周三/Wed），不用"今天/明天/后天/下周三"这类相对
+       日期词。相对词以"读的人此刻的时间"为参照系，CLI 输出/托盘图标是
+       实时查看，问题不大；邮件常常延迟阅读（收件箱躺几天才点开很常见），
+       "明天"这种词只要读信时刻比发信时刻晚超过一天就会变成错误信息——
+       字面星期几配合具体日期不会随阅读时间推移过期，7 天后的重置时间
+       跟明天的重置时间显示逻辑完全一样，不需要"下周"这种特殊分支。
+    3. lang 走调用方传入的通知语言参数（跟 build_early_refresh_mail 的 lang
+       同源），不读模块级 LANG——原因同 _utc_offset_label：LANG 反映的是
+       这台设备/进程的系统语言，可能跟用户在 App 里选的通知语言不一致。"""
+    date_part = dt.strftime("%m-%d")
+    time_part = dt.strftime("%H:%M")
+    offset = _utc_offset_label(dt)
+    if lang == "en":
+        weekday = _MAIL_EN_WEEKDAYS[dt.weekday()]
+        return f"{date_part} ({weekday}) {time_part} {offset}"
+    if lang in ("zh-Hans", "zh-Hant"):
+        zhou = "週" if lang == "zh-Hant" else "周"
+        weekday = f"{zhou}{_MAIL_ZH_WEEKDAYS[dt.weekday()]}"
+        return f"{date_part}（{weekday}）{time_part} {offset}"
+    # 2026-10-11 新增的语言：日韩沿用全角括号，其余同英文半角括号
+    weekday = _i18n.weekday(lang, dt.weekday())
+    if lang in ("ja", "ko"):
+        return f"{date_part}（{weekday}）{time_part} {offset}"
+    return f"{date_part} ({weekday}) {time_part} {offset}"
+
+
 def fmt_error(error) -> str:
     """Keep OS-localized exception text out of an explicitly English CLI."""
     text = str(error)
-    if LANG != "en" or not re.search(r"[\u3400-\u9fff]", text):
+    if LANG in ("zh-Hans", "zh-Hant", "ja", "ko") or not re.search(r"[\u3400-\u9fff]", text):
         return text
     return re.sub(
         r"[\u3400-\u9fff][\u3400-\u9fff，。！？、；：“”‘’（）\s]*",
@@ -478,7 +502,7 @@ def fmt_reset_dt(dt: datetime.datetime) -> str:
             wd = f"下週{_bare_zh[dt.weekday()]}"
         else:
             wd = f"週{_bare_zh[dt.weekday()]}  "
-    else:
+    elif LANG == "zh-Hans":
         if days == 0:
             wd = "今天  "
         elif days == 1:
@@ -489,7 +513,36 @@ def fmt_reset_dt(dt: datetime.datetime) -> str:
             wd = f"下周{_bare_zh[dt.weekday()]}"
         else:
             wd = f"周{_bare_zh[dt.weekday()]}  "
+    else:
+        # 2026-10-11 新增的语言：相对日期词查译文表，按显示宽度补齐（同英文 8 格）
+        day = _i18n.weekday(LANG, dt.weekday())
+        if days == 0:
+            wd = t("今天", "今天", "today")
+        elif days == 1:
+            wd = t("明天", "明天", "tomorrow")
+        elif days == 2:
+            wd = t("后天", "後天", "2 days")
+        elif next_week:
+            wd = t("下周{day}", "下週{day}", "next {day}", day=day)
+        else:
+            wd = day
+        wd = pad_display(wd, 8)
     return f"{wd} {dt.strftime('%m-%d %H:%M')} {fmt_timezone(dt)}"
+
+
+def display_width(text: str) -> int:
+    """终端显示宽度：中日韩全角字符占 2 格，泰文等组合附加符号占 0 格。"""
+    import unicodedata
+    width = 0
+    for ch in text:
+        if unicodedata.combining(ch) or unicodedata.category(ch) in ("Mn", "Me"):
+            continue
+        width += 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+    return width
+
+
+def pad_display(text: str, width: int) -> str:
+    return text + " " * max(0, width - display_width(text))
 
 
 def find_free_local_port() -> int:
@@ -538,6 +591,307 @@ def _cookie_summary(cookie_header: str) -> dict:
     }
 
 
+# ── 浏览器 cookie 读取（Claude / Codex 共用） ──────────────────────────────
+# macOS 上除 Chrome、Firefox 外，再依次尝试这些 Chromium 系浏览器。
+# 路径与 browser_cookie3 内部一致；库会先取钥匙串密钥再查 cookie 文件，
+# 所以这里先自己确认 cookie 文件存在，没装/没用过的浏览器直接跳过，避免无谓的钥匙串授权弹框。
+# 注意：Arc / Vivaldi / Opera / Opera GX 的钥匙串项名取自库，作者本机未装，未实测。
+_MACOS_EXTRA_BROWSERS = (
+    ("Edge", "edge", (
+        "~/Library/Application Support/Microsoft Edge/Default/Cookies",
+        "~/Library/Application Support/Microsoft Edge/Profile */Cookies")),
+    ("Brave", "brave", (
+        "~/Library/Application Support/BraveSoftware/Brave-Browser/Default/Cookies",
+        "~/Library/Application Support/BraveSoftware/Brave-Browser/Profile */Cookies")),
+    ("Arc", "arc", (
+        "~/Library/Application Support/Arc/User Data/Default/Cookies",
+        "~/Library/Application Support/Arc/User Data/Profile */Cookies")),
+    ("Vivaldi", "vivaldi", (
+        "~/Library/Application Support/Vivaldi/Default/Cookies",
+        "~/Library/Application Support/Vivaldi/Profile */Cookies")),
+    ("Opera", "opera", (
+        "~/Library/Application Support/com.operasoftware.Opera/Cookies",)),
+    ("Opera GX", "opera_gx", (
+        "~/Library/Application Support/com.operasoftware.OperaGX/Cookies",)),
+    ("Chromium", "chromium", (
+        "~/Library/Application Support/Chromium/Default/Cookies",
+        "~/Library/Application Support/Chromium/Profile */Cookies")),
+)
+
+# AdsPower（指纹浏览器）：每个环境一个目录，内核 SunBrowser 带 --use-mock-keychain，
+# cookie 不走钥匙串，而是用 Chromium 固定的 mock 密码加密（2026-11 在 SunBrowser 153 实测可解）。
+_ADSPOWER_COOKIE_GLOB = (
+    "~/Library/Application Support/adspower_global/cwd_global/source/cache/*/Default/Cookies")
+_CHROMIUM_MOCK_KEYCHAIN_PASSWORD = b"mock_password"
+
+
+def _existing_paths(patterns) -> list:
+    import glob
+    found = []
+    for pattern in patterns:
+        found.extend(glob.glob(os.path.expanduser(pattern)))
+    return found
+
+
+def _cookie_file_patterns(browser_name: str) -> tuple:
+    if browser_name == "Chrome":
+        return ("~/Library/Application Support/Google/Chrome/Default/Cookies",
+                "~/Library/Application Support/Google/Chrome/Profile */Cookies")
+    if browser_name == "Firefox":
+        return ("~/Library/Application Support/Firefox/Profiles/*/cookies.sqlite",)
+    if browser_name == "AdsPower":
+        return (_ADSPOWER_COOKIE_GLOB,)
+    for label, _attr, patterns in _MACOS_EXTRA_BROWSERS:
+        if label == browser_name:
+            return patterns
+    return ()
+
+
+def _source_activity(browser_name: str) -> float:
+    """该浏览器 cookie 文件的最近修改时间（秒），读不到返回 0。
+    用来判断"最近在用哪个浏览器"：浏览器运行时会持续写 cookie 库，久未打开的几周不动。
+    只是代理指标（2026-11-19 本机实测：AdsPower 当天、Brave 近一个月前，与实际使用一致），不是精确的登录时间。"""
+    latest = 0.0
+    for path in _existing_paths(_cookie_file_patterns(browser_name)):
+        try:
+            latest = max(latest, os.path.getmtime(path))
+        except OSError:
+            pass
+    return latest
+
+
+# 各浏览器在 ~/Library/Application Support 下的数据目录，用来判断"装了但被系统权限拦住"。
+_BROWSER_DATA_DIRS = (
+    ("Chrome", "~/Library/Application Support/Google/Chrome"),
+    ("Firefox", "~/Library/Application Support/Firefox"),
+    ("Edge", "~/Library/Application Support/Microsoft Edge"),
+    ("Brave", "~/Library/Application Support/BraveSoftware/Brave-Browser"),
+    ("Arc", "~/Library/Application Support/Arc"),
+    ("Vivaldi", "~/Library/Application Support/Vivaldi"),
+    ("Opera", "~/Library/Application Support/com.operasoftware.Opera"),
+    ("Opera GX", "~/Library/Application Support/com.operasoftware.OperaGX"),
+    ("Chromium", "~/Library/Application Support/Chromium"),
+    ("AdsPower", "~/Library/Application Support/adspower_global"),
+)
+
+
+def blocked_browsers() -> list:
+    """返回"已安装、但本进程被系统权限拦住读不了数据目录"的浏览器名（仅 macOS）。
+    macOS 对其他应用的数据有保护（需要「完全磁盘访问权限」）；被拦时 browser_cookie3 只会报
+    "Unable to read database file"，App 就静默退回到下一个能读的浏览器，用户只会发现显示的账号不对。
+    2026-11-19 实测：ad-hoc 签名的本地构建读不了 Chrome/Edge/Brave/Firefox，只有 AdsPower 能读。
+    目录不存在（没装）不算被拦。只做 listdir，很便宜，可在每轮刷新里调用。"""
+    if not IS_MACOS:
+        return []
+    blocked = []
+    for name, path in _BROWSER_DATA_DIRS:
+        try:
+            os.listdir(os.path.expanduser(path))
+        except PermissionError:
+            blocked.append(name)
+        except OSError:
+            pass   # 没装 / 不是目录，都不算"被拦"
+    return blocked
+
+
+def _read_adspower_cookies(domain_name: str) -> list:
+    """读取 AdsPower 环境里 domain_name 的 cookie，多个环境时取最近改过且含该域的那个。
+    读不到返回空列表；解密或库出错直接抛异常，由调用方记入错误详情。"""
+    import hashlib
+    import sqlite3
+    import tempfile
+    try:
+        from Cryptodome.Cipher import AES
+        from Cryptodome.Util.Padding import unpad
+    except ImportError:
+        from Crypto.Cipher import AES
+        from Crypto.Util.Padding import unpad
+
+    files = sorted(_existing_paths([_ADSPOWER_COOKIE_GLOB]),
+                   key=lambda p: os.path.getmtime(p), reverse=True)
+    key = hashlib.pbkdf2_hmac("sha1", _CHROMIUM_MOCK_KEYCHAIN_PASSWORD, b"saltysalt", 1003, 16)
+    chrome_now_us = int((time.time() + 11644473600) * 1_000_000)
+    for src in files:
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = os.path.join(tmp, "Cookies")
+            shutil.copyfile(src, dst)  # 浏览器可能正占用，读副本
+            con = sqlite3.connect(dst)
+            try:
+                meta = con.execute("select value from meta where key='version'").fetchone()
+                has_domain_hash = bool(meta) and int(meta[0]) >= 24  # 新版值前带 32 字节域名哈希
+                rows = con.execute(
+                    "select name, value, encrypted_value, expires_utc from cookies "
+                    "where instr(host_key, ?) > 0", (domain_name,)).fetchall()
+            finally:
+                con.close()
+        cookies = []
+        for name, value, enc, expires in rows:
+            if expires and expires < chrome_now_us:
+                continue
+            if enc[:3] == b"v10":
+                plain = unpad(AES.new(key, AES.MODE_CBC, b" " * 16).decrypt(enc[3:]), 16)
+                value = (plain[32:] if has_domain_hash else plain).decode("utf-8")
+            if value:
+                cookies.append((name, value))
+        if cookies:
+            return cookies
+    return []
+
+
+def _claude_logged_in(names) -> bool:
+    return "sessionKey" in names
+
+
+def _chatgpt_logged_in(names) -> bool:
+    # next-auth 会把长 token 拆成 session-token.0 / .1 等分片
+    return any(n.startswith("__Secure-next-auth.session-token") for n in names)
+
+
+def _browser_loaders(browser_cookie3, browser: str = "auto") -> list:
+    """按优先级返回 [(浏览器名, 读取函数)]。
+    顺序：Chrome → [Edge(仅 Windows)] → Firefox → [macOS: 其他 Chromium 系 → AdsPower]。
+    browser == "firefox" 时只读 Firefox（Windows 的固定路径）。"""
+    if browser == "firefox":
+        return [("Firefox", browser_cookie3.firefox)]
+    loaders = [("Chrome", browser_cookie3.chrome), ("Firefox", browser_cookie3.firefox)]
+    if IS_WINDOWS:
+        loaders.insert(1, ("Edge", browser_cookie3.edge))
+    if IS_MACOS:
+        for label, attr, patterns in _MACOS_EXTRA_BROWSERS:
+            loader = getattr(browser_cookie3, attr, None)
+            if loader is not None and _existing_paths(patterns):
+                loaders.append((label, loader))
+        loaders.append(("AdsPower", _read_adspower_cookies))
+    return loaders
+
+
+def _read_cookie_pairs(loader, domain_name: str) -> list:
+    jar = loader(domain_name=domain_name)
+    return [(c.name, c.value) if hasattr(c, "name") else tuple(c) for c in jar]
+
+
+def _load_browser_cookies(browser_cookie3, domain_name: str, browser: str = "auto",
+                          logged_in=None, prefer=None, key_fn=None):
+    """依次尝试各浏览器，返回 (cookies, 错误列表)。
+    logged_in(cookie 名集合) 为真才算命中；只读到匿名 cookie（没登录）的浏览器会被跳过继续找，
+    都没登录时返回第一组匿名 cookie，让下游照旧报"未登录"。不传则读到非空就停（旧行为）。
+    prefer（仅 browser == "auto" 时生效）：用户在菜单里选定的账号，只接受 key_fn(浏览器名, cookies)
+    等于它的来源；找不到就返回空，不退回别的账号（退回会悄悄显示错账号）。"""
+    errs = []
+    anonymous = []
+    use_prefer = bool(prefer) and key_fn is not None and browser == "auto"
+    loaders = _browser_loaders(browser_cookie3, browser)
+    if use_prefer:
+        # 同一账号可能在多个浏览器登录：优先用最近有活动的那个（稳定排序，活跃度相同则保持原顺序）。
+        # 按活跃度排好后取第一个匹配的，不用读完所有浏览器。
+        loaders = sorted(loaders, key=lambda nl: -_source_activity(nl[0]))
+    for name, loader in loaders:
+        try:
+            cookies = _read_cookie_pairs(loader, domain_name)
+            if not cookies:
+                continue
+            ok = logged_in is None or logged_in({n for n, _ in cookies})
+            if use_prefer:
+                if ok and key_fn(name, cookies) == prefer:
+                    return cookies, errs
+                continue
+            if ok:
+                return cookies, errs
+            anonymous = anonymous or cookies
+        except Exception as e:
+            errs.append(f"{name}: {e}")
+    return ([] if use_prefer else anonymous), errs
+
+
+# ── 账号选择（菜单里"Claude / Codex 账号"子菜单用） ──────────────────────────
+# 选择值：Claude 用 lastActiveOrg（同一账号在多个浏览器登录会合并成一项）；
+# Codex 用浏览器名（chatgpt cookie 里没有可靠的账号标识，不额外发请求去查）。
+# 空串 = 自动（按 _browser_loaders 的顺序取第一个已登录的）。
+_ACCOUNT_PREF = {"claude": "", "codex": ""}
+
+
+def set_account_preference(service: str, value: str) -> None:
+    if service in _ACCOUNT_PREF:
+        _ACCOUNT_PREF[service] = value or ""
+
+
+def _claude_account_key(_browser_name: str, cookies: list) -> str:
+    return dict(cookies).get("lastActiveOrg", "")
+
+
+def _codex_account_key(browser_name: str, _cookies: list) -> str:
+    return browser_name
+
+
+def _mask_email(email: str) -> str:
+    if not isinstance(email, str) or "@" not in email:
+        return ""
+    local, domain = email.split("@", 1)
+    return f"{local[:1]}***@{domain}"
+
+
+def scan_accounts(service: str) -> list:
+    """列出本机浏览器里已登录的账号，返回 [{"value", "label", "sources"}]。
+    会读取所有浏览器的 cookie（macOS 上首次读某浏览器可能弹钥匙串授权框），
+    并为每个账号发一次只读请求取套餐/邮箱（脱敏）做标注——只应由用户主动触发，不要放进定时刷新。"""
+    import browser_cookie3
+    if service == "claude":
+        domain, logged_in, key_fn = ".claude.ai", _claude_logged_in, _claude_account_key
+    elif service == "codex":
+        domain, logged_in, key_fn = ".chatgpt.com", _chatgpt_logged_in, _codex_account_key
+    else:
+        return []
+    groups: dict = {}
+    for name, loader in _browser_loaders(browser_cookie3, "auto"):
+        try:
+            cookies = _read_cookie_pairs(loader, domain)
+        except Exception:
+            continue
+        if not cookies or not logged_in({n for n, _ in cookies}):
+            continue
+        key = key_fn(name, cookies)
+        if not key:
+            continue
+        group = groups.setdefault(key, {"value": key, "found": []})
+        group["found"].append((name, cookies))
+    accounts = []
+    for group in groups.values():
+        # 同账号多个浏览器：最近有活动的排前面，查套餐/邮箱也用它的登录信息（与实际刷新时选用的一致）
+        found = sorted(group["found"], key=lambda nc: -_source_activity(nc[0]))
+        group["sources"] = [n for n, _ in found]
+        group["cookies"] = found[0][1]
+        detail = ""
+        try:
+            if service == "claude":
+                _org, headers = _claude_headers(group["cookies"], "https://claude.ai/settings/billing")
+                parts = []
+                # 邮箱来自 /api/bootstrap 的 account.email_address（2026-11-19 实测；/api/account 会触发
+                # Cloudflare 人机验证）。失败不影响套餐标注，各取各的。
+                try:
+                    boot = _claude_web_get("/api/bootstrap", headers, CLAUDE_WEB_TIMEOUT_SEC)
+                    parts.append(_mask_email(((boot.get("account") or {}).get("email_address"))))
+                except Exception:
+                    pass
+                try:
+                    parts.append(_claude_plan_from(_claude_web_get(
+                        f"/api/organizations/{group['value']}", headers, CLAUDE_WEB_TIMEOUT_SEC)) or "")
+                except Exception:
+                    pass
+                detail = " · ".join(x for x in parts if x)
+            else:
+                header = "; ".join(f"{n}={v}" for n, v in group["cookies"])
+                import urllib.request
+                req = urllib.request.Request("https://chatgpt.com/api/auth/session",
+                                             headers=_chatgpt_headers(header))
+                with urllib.request.urlopen(req, timeout=CLAUDE_WEB_TIMEOUT_SEC) as r:
+                    detail = _mask_email(((json.loads(r.read()).get("user")) or {}).get("email"))
+        except Exception:
+            detail = ""
+        label = " / ".join(group["sources"]) + (f" · {detail}" if detail else "")
+        accounts.append({"value": group["value"], "label": label, "sources": group["sources"]})
+    return accounts
+
+
 class ClaudeWebError(Exception):
     """kind: generic | cloudflare | auth | browser_session | timeout。"""
     def __init__(self, message, kind="generic"):
@@ -545,7 +899,7 @@ class ClaudeWebError(Exception):
         self.kind = kind
 
 
-def _claude_web_context(referer: str, browser: str = "auto") -> tuple[str, dict]:
+def _claude_web_context(referer: str, browser: str = "auto", account: str | None = None) -> tuple[str, dict]:
     try:
         import browser_cookie3
     except ImportError:
@@ -555,38 +909,36 @@ def _claude_web_context(referer: str, browser: str = "auto") -> tuple[str, dict]
             "browser_cookie3 not installed, run: pip install browser-cookie3",
         ))
 
-    cookies = []
-    errs = []
-    if browser == "firefox":
-        loaders = [("Firefox", browser_cookie3.firefox)]
-    else:
-        loaders = [("Chrome", browser_cookie3.chrome), ("Firefox", browser_cookie3.firefox)]
-        if IS_WINDOWS:
-            loaders.insert(1, ("Edge", browser_cookie3.edge))
-    for name, loader in loaders:
-        try:
-            jar = loader(domain_name=".claude.ai")
-            cookies = [(c.name, c.value) for c in jar]
-            if cookies:
-                break
-        except Exception as e:
-            errs.append(f"{name}: {e}")
+    prefer = _ACCOUNT_PREF["claude"] if account is None else account
+    cookies, errs = _load_browser_cookies(browser_cookie3, ".claude.ai", browser, _claude_logged_in,
+                                          prefer=prefer, key_fn=_claude_account_key)
+
+    if not cookies and prefer and browser == "auto":
+        raise ClaudeWebError(t(
+            "找不到所选的 Claude 账号，请在菜单「Claude 账号」里重新选择，或在对应浏览器重新登录 claude.ai",
+            "找不到所選的 Claude 帳號，請在選單「Claude 帳號」裡重新選擇，或在對應瀏覽器重新登入 claude.ai",
+            "The selected Claude account was not found. Pick another in the Claude account menu, or sign in to claude.ai in that browser again",
+        ), kind="browser_session")
 
     if not cookies:
         detail = f" ({'; '.join(errs)})" if errs else ""
-        hint_zh = "，请先在浏览器登录 claude.ai"
-        hint_hant = "，請先在瀏覽器登入 claude.ai"
-        hint_en = ", please log in to claude.ai first"
+        hint = t("，请先在浏览器登录 claude.ai", "，請先在瀏覽器登入 claude.ai",
+                 ", please log in to claude.ai first")
         if IS_WINDOWS:
-            hint_zh += "（Windows 上 Chrome/Edge 因新版加密保护无法读取 Cookie，请改用 Firefox 登录后重试）"
-            hint_hant += "（Windows 上 Chrome/Edge 因新版加密保護無法讀取 Cookie，請改用 Firefox 登入後重試）"
-            hint_en += " (on Windows, Chrome/Edge cookies can't be read due to App-Bound Encryption — please log in via Firefox instead)"
+            hint += t("（Windows 上 Chrome/Edge 因新版加密保护无法读取 Cookie，请改用 Firefox 登录后重试）",
+                      "（Windows 上 Chrome/Edge 因新版加密保護無法讀取 Cookie，請改用 Firefox 登入後重試）",
+                      " (on Windows, Chrome/Edge cookies can't be read due to App-Bound Encryption — please log in via Firefox instead)")
         raise ClaudeWebError(t(
-            f"无法读取浏览器 cookie{detail}{hint_zh}",
-            f"無法讀取瀏覽器 cookie{detail}{hint_hant}",
-            f"cannot read browser cookies{detail}{hint_en}",
+            "无法读取浏览器 cookie{detail}{hint}",
+            "無法讀取瀏覽器 cookie{detail}{hint}",
+            "cannot read browser cookies{detail}{hint}",
+            detail=detail, hint=hint,
         ), kind="browser_session")
 
+    return _claude_headers(cookies, referer)
+
+
+def _claude_headers(cookies: list, referer: str) -> tuple[str, dict]:
     cookie_dict = dict(cookies)
     org_id = cookie_dict.get("lastActiveOrg", "")
     if not org_id:
@@ -743,6 +1095,732 @@ def worst_status(components: list[dict], selected_names: list[str]) -> tuple[str
     return worst["status"], worst["name"]
 
 
+# ── 邮件通知（状态异常/恢复） ─────────────────────────────────────────────────
+# 只支持预置的主流邮箱（按域名匹配 SMTP/IMAP host），不支持自定义 SMTP host——
+# 自定义 host 需要额外的端口/加密方式输入项，v1 先覆盖多数用户即可。
+MAIL_PROVIDER_PRESETS = {
+    "gmail.com":   {"smtp_host": "smtp.gmail.com",    "smtp_port": 465, "imap_host": "imap.gmail.com",        "imap_port": 993},
+    "qq.com":      {"smtp_host": "smtp.qq.com",        "smtp_port": 465, "imap_host": "imap.qq.com",           "imap_port": 993},
+    "163.com":     {"smtp_host": "smtp.163.com",       "smtp_port": 465, "imap_host": "imap.163.com",          "imap_port": 993},
+    "126.com":     {"smtp_host": "smtp.126.com",       "smtp_port": 465, "imap_host": "imap.126.com",          "imap_port": 993},
+    "outlook.com": {"smtp_host": "smtp.office365.com", "smtp_port": 587, "imap_host": "outlook.office365.com", "imap_port": 993},
+    "hotmail.com": {"smtp_host": "smtp.office365.com", "smtp_port": 587, "imap_host": "outlook.office365.com", "imap_port": 993},
+    "live.com":    {"smtp_host": "smtp.office365.com", "smtp_port": 587, "imap_host": "outlook.office365.com", "imap_port": 993},
+    "icloud.com":  {"smtp_host": "smtp.mail.me.com",   "smtp_port": 587, "imap_host": "imap.mail.me.com",      "imap_port": 993},
+    "me.com":      {"smtp_host": "smtp.mail.me.com",   "smtp_port": 587, "imap_host": "imap.mail.me.com",      "imap_port": 993},
+}
+
+MAIL_KEYRING_SERVICE = "ai-limit-mail"
+
+_IMAP_SENT_FOLDER_CANDIDATES = (
+    "Sent", "INBOX.Sent", "Sent Items", "Sent Messages",
+    "[Gmail]/Sent Mail", "已发送", "已发送邮件",
+)
+
+
+def detect_mail_provider(email_address: str) -> dict | None:
+    """按邮箱域名匹配已知主流邮箱服务商的 SMTP/IMAP 配置。未知域名返回 None。纯函数。"""
+    if not email_address or "@" not in email_address:
+        return None
+    domain = email_address.rsplit("@", 1)[-1].strip().lower()
+    return MAIL_PROVIDER_PRESETS.get(domain)
+
+
+def should_notify_status_change(prev_status: str | None, new_status: str) -> bool:
+    """只在严重度真正变化时通知：冷启动（prev_status is None，还没有基准值）不发；
+    同一严重度内部切换（如 major_outage ↔ critical）不发；严重度有任何变化都发——
+    包括异常档之间的好转（如严重中断→部分中断，邮件仍叫"异常"），回到
+    operational 才叫"恢复"（2026-10-11 账户所有者确认保留此行为）。纯函数，便于测试。"""
+    if prev_status is None or prev_status == new_status:
+        return False
+    return STATUS_SEVERITY.get(prev_status, 0) != STATUS_SEVERITY.get(new_status, 0)
+
+
+# ── 模型价格页（models.waitsugar.com）─────────────────────────────────────────
+# 菜单栏「模型价格对比」入口用：抓页面每天生成的 models.json，有没看过的新模型就挂红点。
+# 页面本身的规则（72 小时过期不展示、已下线整行隐藏）在这里保持一致，见 models-site/index.html。
+
+MODELS_FEED_URL = "https://models.waitsugar.com/models.json"
+MODELS_PAGE_URL = "https://models.waitsugar.com/"
+MODELS_STALE_HOURS = 72   # 超过这个时长没更新视为不可用，不能拿旧数据判断"有新模型"
+MODELS_NEW_DAYS = 7       # first_seen 距今不超过这个天数才算"新模型"
+
+
+def fetch_models_feed(url: str = MODELS_FEED_URL, timeout: int = 6) -> dict | None:
+    """拉 models.json，返回 dict；任何失败返回 None——调用方必须显式展示"不可用"，
+    不能沿用上一次的数据（同额度/状态数据不用旧值兜底的原则）。
+
+    生产路径沿用 fetch_status_components 的 DNS 自愈（系统解析卡住就走 DoH）；
+    环境变量 AI_LIMIT_MODELS_FEED_OVERRIDE 仅供测试，指向本地文件/服务（file:// 或 http://）。"""
+    override = os.environ.get("AI_LIMIT_MODELS_FEED_OVERRIDE")
+    if override:
+        import urllib.request
+        try:
+            with urllib.request.urlopen(override, timeout=timeout) as r:
+                data = json.loads(r.read().decode("utf-8"))
+            return data if isinstance(data, dict) else None
+        except Exception:
+            return None
+
+    from urllib.parse import urlsplit
+
+    host = urlsplit(url).hostname
+    for attempt in range(2):
+        ip = _resolve_host_with_deadline(host, 2.5) or _resolve_host_via_doh(host, 3)
+        if ip is None:
+            if attempt == 0:
+                continue
+            return None
+        try:
+            data = _fetch_json_via_resolved_ip(url, host, ip, timeout)
+            return data if isinstance(data, dict) else None
+        except Exception:
+            if attempt == 0:
+                continue
+            return None
+
+
+def models_feed_usable(feed, now: "datetime.datetime | None" = None) -> bool:
+    """结构有效且没过期。过期数据一律当不可用（旧的"新模型"信号只会误导）。"""
+    if not isinstance(feed, dict) or not isinstance(feed.get("models"), list):
+        return False
+    try:
+        updated = datetime.datetime.strptime(
+            feed.get("updated_at", ""), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+    except (ValueError, TypeError):
+        return False
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    return (now - updated) <= datetime.timedelta(hours=MODELS_STALE_HOURS)
+
+
+def models_to_announce(feed, seen_ids, now: "datetime.datetime | None" = None) -> list[dict]:
+    """需要提示用户的新模型：未下线、first_seen 在 MODELS_NEW_DAYS 天内、用户没确认过。
+    按 first_seen 新→旧、再按名字排序。feed 不可用时返回空列表。纯函数。"""
+    if not models_feed_usable(feed, now):
+        return []
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    today = now.date()
+    seen = set(seen_ids or [])
+    out = []
+    for m in feed["models"]:
+        if not isinstance(m, dict) or not isinstance(m.get("id"), str) or m["id"] in seen:
+            continue
+        shutdown = m.get("shutdown")
+        if m.get("status") == "retired" or (isinstance(shutdown, str) and shutdown <= today.isoformat()):
+            continue  # 已下线的和网页一样不展示，更不该提示"新"
+        first = m.get("first_seen")
+        try:
+            age = (today - datetime.date.fromisoformat(first)).days
+        except (ValueError, TypeError):
+            continue  # first_seen 为空 = 首次基线批次，不算新
+        if 0 <= age <= MODELS_NEW_DAYS:
+            out.append(m)
+    out.sort(key=lambda m: (m["first_seen"], m.get("name", "")), reverse=True)
+    return out
+
+
+def _mail_tr(lang: str, zh_hans: str, zh_hant: str, en: str, **fmt) -> str:
+    """邮件正文的多语言选择，lang 取 App 里用户选的语言（不是 CLI 的 LANG）。
+    跟 menubar/ai-limit-app.py 的 _tr() 一样委托给 ai_limit_i18n.tr。"""
+    return _i18n.tr(lang, zh_hans, zh_hant, en, **fmt)
+
+
+# ── 邮件 HTML 卡片 ────────────────────────────────────────────────────────
+# 2026-10-11 账户所有者要求把通知邮件做成 strategy-lab（engine/email_cards.py）
+# 那样的卡片。只用内联样式（QQ/163 等客户端会剥掉 <style>），纯文本 body 仍
+# 作为同一封邮件里的 text/plain 备份。状态色与菜单栏 _STATUS_COLORS 同源
+# （Claude Status 色系，AI_CONTEXT 约束 37：红/橙/绿只表示服务状态）；
+# usage.py 不能 import ai-limit-app.py（会循环），所以这里留一份。
+_MAIL_STATUS_COLORS = {
+    "operational": "#76AD2A",
+    "under_maintenance": "#2C84DB",
+    "degraded_performance": "#FAA72A",
+    "partial_outage": "#E86235",
+    "major_outage": "#E04343",
+    "critical": "#E04343",
+}
+_MAIL_STATUS_NAMES = {
+    "operational": ("正常运行", "正常運作", "Operational"),
+    "under_maintenance": ("维护中", "維護中", "Under maintenance"),
+    "degraded_performance": ("性能下降", "效能下降", "Degraded performance"),
+    "partial_outage": ("部分中断", "部分中斷", "Partial outage"),
+    "major_outage": ("严重中断", "嚴重中斷", "Major outage"),
+    "critical": ("严重中断", "嚴重中斷", "Major outage"),
+}
+_MAIL_INK, _MAIL_MUTE, _MAIL_LINE = "#1d1d1f", "#6e6e73", "#e5e5ea"
+_MAIL_FONT = "-apple-system,BlinkMacSystemFont,\"PingFang SC\",\"Helvetica Neue\",sans-serif"
+
+
+def _mail_card_html(*, preheader: str, context: str, title: str,
+                    badge: tuple | None = None,
+                    hero: tuple[str, str] | None = None,
+                    rows=(), note: str = "", footnote_lines=()) -> str:
+    """一张卡片：灰字 context、标题（可带状态标签）、可选大号数字、字段清单、
+    灰色小字脚注。preheader 是收件箱预览摘要用的隐藏导言——纯文本邮件时
+    预览只能截正文前几行（lessons 2026-09-05），HTML 下可以单独指定。
+    badge 是 (文字, 颜色) 实心标签，或 (文字, 文字色, 边框色) 线框标签。"""
+    e = html.escape
+    badge_html = ""
+    if badge:
+        text, color, *outline = badge
+        look = (f"color:{color};border:1px solid {outline[0]}" if outline
+                else f"color:#fff;background:{color};border:1px solid {color}")
+        badge_html = (f" <span style='font-size:12px;font-weight:600;{look};"
+                      f"border-radius:6px;padding:2px 8px;vertical-align:middle;white-space:nowrap'>"
+                      f"{e(text)}</span>")
+    hero_html = ""
+    if hero:
+        value, caption = hero
+        hero_html = (f"<div style='margin:4px 0 6px'><span style='font-size:13px;color:{_MAIL_MUTE}'>"
+                     f"{e(caption)}</span><br><span style='font-size:40px;font-weight:700;"
+                     f"color:{_MAIL_INK};letter-spacing:-0.5px'>{e(value)}</span></div>")
+    rows_html = "".join(
+        f"<tr><td style='padding:8px 12px 8px 0;color:{_MAIL_MUTE};font-size:13px;white-space:nowrap;"
+        f"vertical-align:top;border-top:1px solid {_MAIL_LINE}'>{e(label)}</td>"
+        f"<td style='padding:8px 0;color:{_MAIL_INK};font-size:14px;text-align:right;"
+        f"border-top:1px solid {_MAIL_LINE}'>{e(value)}</td></tr>"
+        for label, value in rows)
+    table_html = (f"<table style='width:100%;border-collapse:collapse'>{rows_html}</table>"
+                  if rows_html else "")
+    note_html = (f"<div style='font-size:14px;color:{_MAIL_INK};line-height:1.6;margin:8px 0'>"
+                 f"{e(note)}</div>" if note else "")
+    foot_html = "".join(
+        f"<div style='font-size:11px;color:{_MAIL_MUTE};overflow-wrap:anywhere;margin-top:2px'>"
+        f"{e(line)}</div>" for line in footnote_lines)
+    return (
+        "<html><body style='margin:0;padding:0'>"
+        f"<div style='display:none;max-height:0;overflow:hidden;opacity:0;font-size:1px;"
+        f"line-height:1px;color:#f5f5f7'>{e(preheader)}{'&#8204;&nbsp;' * 60}</div>"
+        f"<div style='background:#f5f5f7;padding:16px 12px;font-family:{_MAIL_FONT}'>"
+        "<div style='max-width:560px;margin:0 auto;background:#fff;border-radius:14px;"
+        "padding:18px 18px 12px'>"
+        f"<div style='font-size:13px;color:{_MAIL_MUTE}'>{e(context)}</div>"
+        f"<div style='margin:6px 0 8px;font-size:20px;font-weight:700;color:{_MAIL_INK};"
+        f"line-height:1.35'>{e(title)}{badge_html}</div>"
+        f"{hero_html}{note_html}{table_html}"
+        f"<div style='margin-top:12px'>{foot_html}</div>"
+        "</div></div></body></html>"
+    )
+
+
+def _mail_card_context(lang: str) -> str:
+    sent = mail_fmt_reset_dt(epoch_to_local(time.time()), lang)
+    return _mail_tr(lang, "AI Limit · 发送于 {sent}", "AI Limit · 發送於 {sent}",
+                    "AI Limit · sent {sent}", sent=sent)
+
+
+def build_status_change_mail(service_label: str, status: str, component_name: str,
+                              lang: str = "zh-Hans"):
+    """生成通知邮件的 subject/body，以及跨设备去重用的 event_id。
+    event_id 里的时间桶取 10 分钟粒度：两台机器各自轮询间隔通常是分钟级，这个
+    粒度足够把同一次真实状态跳变在两台机器上各自算出的 event_id 对齐成同一个
+    值，又不会把相邻但独立的两次真实事件误判成一次。lang 只影响 subject/body
+    文案，不影响 event_id——去重要跨设备/跨语言设置都对齐，不能因为两台机器
+    UI 语言不同就算出不同的 event_id。纯函数（时间桶依赖 time.time()，但同一
+    分钟内多次调用结果稳定，不影响可测性）。"""
+    bucket = int(time.time() // 600)
+    event_id = f"{service_label}:{status}:{bucket}"
+    recovered = STATUS_SEVERITY.get(status, 0) == 0
+    verb = (_mail_tr(lang, "恢复", "恢復", "recovered") if recovered
+            else _mail_tr(lang, "异常", "異常", "degraded"))
+    subject = _mail_tr(
+        lang,
+        "[AI Limit] {service_label} {component_name} {verb}：{status}",
+        "[AI Limit] {service_label} {component_name} {verb}：{status}",
+        "[AI Limit] {service_label} {component_name} {verb}: {status}",
+        service_label=service_label, component_name=component_name, verb=verb, status=status,
+    )
+    body = _mail_tr(
+        lang,
+        "{service_label} 的 {component_name} 状态变为 {status}。\n\n本邮件由 AI Limit 菜单栏 App 自动发送。\n事件标识：{event_id}",
+        "{service_label} 的 {component_name} 狀態變為 {status}。\n\n本郵件由 AI Limit 選單列 App 自動發送。\n事件標識：{event_id}",
+        "{service_label}'s {component_name} status changed to {status}.\n\nThis email was sent automatically by the AI Limit menu bar app.\nEvent ID: {event_id}",
+        service_label=service_label, component_name=component_name, status=status, event_id=event_id,
+    )
+    status_name = _mail_tr(lang, *_MAIL_STATUS_NAMES.get(status, (status, status, status)))
+    labels = _mail_labels(lang)
+    html_body = _mail_card_html(
+        preheader=f"{component_name} · {status_name}",
+        context=_mail_card_context(lang),
+        # 标题只写"服务 + 异常/恢复"，具体状态放标签、组件放清单——组件名常常
+        # 跟服务名相同（如 Claude Code 的 "Claude Code" 组件），拼进标题会重复。
+        title=f"{service_label} {verb}",
+        badge=(status_name, _MAIL_STATUS_COLORS.get(status, _MAIL_MUTE)),
+        rows=[(_mail_tr(lang, "组件", "元件", "Component"), component_name)],
+        footnote_lines=[labels["footer"], f"{labels['event']}{labels['colon']}{event_id}"],
+    )
+    return subject, body, event_id, html_body
+
+
+def _mail_keyring():
+    """macOS 上直接指定 Keychain 后端，不让 keyring 扫描所有已安装包的 entry_points。
+
+    keyring 默认会遍历 sys.path 里每个 dist-info 找插件，任何一个缺 METADATA 的
+    dist-info（打包时从系统 site-packages 带进来的坏 wheel-0.45.1.dist-info 就是）
+    都会让它抛 TypeError，授权码被读成空。见 docs/reference/lessons.md 2026-10-04。"""
+    import keyring
+    if IS_MACOS:
+        # 不能先 keyring.get_keyring() 判断：它自己就会触发插件扫描。set_keyring 幂等、开销可忽略。
+        from keyring.backends.macOS import Keyring as _MacKeyring
+        keyring.set_keyring(_MacKeyring())
+    return keyring
+
+
+def mail_get_auth_code_ex(email_address: str) -> tuple[str | None, str | None]:
+    """返回 (授权码, 异常类型名)；只记类型名，不记异常文本，避免泄露邮箱/授权码。"""
+    try:
+        return _mail_keyring().get_password(MAIL_KEYRING_SERVICE, email_address), None
+    except Exception as exc:
+        return None, type(exc).__name__
+
+
+def mail_get_auth_code(email_address: str) -> str | None:
+    return mail_get_auth_code_ex(email_address)[0]
+
+
+def mail_set_auth_code(email_address: str, auth_code: str) -> None:
+    _mail_keyring().set_password(MAIL_KEYRING_SERVICE, email_address, auth_code)
+
+
+def mail_delete_auth_code(email_address: str) -> None:
+    try:
+        _mail_keyring().delete_password(MAIL_KEYRING_SERVICE, email_address)
+    except Exception:
+        pass
+
+
+def _mail_call_with_deadline(conn, operation, timeout: int):
+    """对已建立的 SMTP/IMAP 连接上的单个操作施加硬截止时间。
+
+    ``socket.create_connection(timeout=...)`` 只限制建连，不能保证 login、LIST、
+    SEARCH 或 SMTP DATA 不会永远等服务器响应。超时后从看门狗线程关闭同一条
+    socket，使正在阻塞的调用立即出错返回；否则一个卡死的已发送目录查询会把
+    菜单栏的整轮刷新永久卡住。
+    """
+    import socket
+    import threading
+
+    timed_out = threading.Event()
+
+    def close_socket():
+        timed_out.set()
+        sock = getattr(conn, "sock", None)
+        if sock is None:
+            return
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        try:
+            sock.close()
+        except OSError:
+            pass
+
+    timer = threading.Timer(timeout, close_socket)
+    timer.daemon = True
+    timer.start()
+    try:
+        result = operation()
+    finally:
+        timer.cancel()
+    if timed_out.is_set():
+        raise TimeoutError("mail server operation timed out")
+    return result
+
+
+def send_notification_mail(smtp_cfg: dict, from_addr: str, auth_code: str,
+                            to_addr: str, subject: str, body: str, event_id: str,
+                            timeout: int = 10, html_body: str | None = None) -> None:
+    """通过 SMTP 发送通知邮件。auth_code 是邮箱服务商签发的"授权码"/App 专用密码，
+    不是账号登录密码。465 端口走 SMTP_SSL（隐式 TLS），其余端口走 STARTTLS——
+    Gmail/QQ/163/126 用前者，Outlook/iCloud 用后者，不能一律假设同一种握手方式。
+    自定义头 X-AI-Limit-Event-Id 携带 event_id，供 find_recent_notification() 做
+    跨设备去重查找，不依赖解析 subject 文本（本地化/emoji 都可能干扰匹配）。
+    失败直接抛异常，调用方决定要不要吞掉。
+    html_body 非空时发 multipart/alternative：纯文本 body 在前作备份，HTML
+    卡片在后（客户端优先显示最后一个能渲染的版本）。"""
+    import smtplib
+    from email.mime.multipart import MIMEMultipart
+    from email.mime.text import MIMEText
+
+    if html_body:
+        msg = MIMEMultipart("alternative")
+        msg.attach(MIMEText(body, "plain", "utf-8"))
+        msg.attach(MIMEText(html_body, "html", "utf-8"))
+    else:
+        msg = MIMEText(body, "plain", "utf-8")
+    msg["Subject"] = subject
+    msg["From"] = from_addr
+    msg["To"] = to_addr
+    msg["X-AI-Limit-Event-Id"] = event_id
+
+    host, port = smtp_cfg["smtp_host"], smtp_cfg["smtp_port"]
+    if port == 465:
+        smtp = smtplib.SMTP_SSL(host, port, timeout=timeout)
+    else:
+        smtp = smtplib.SMTP(host, port, timeout=timeout)
+        _mail_call_with_deadline(smtp, smtp.starttls, timeout)
+    try:
+        _mail_call_with_deadline(smtp, lambda: smtp.login(from_addr, auth_code), timeout)
+        _mail_call_with_deadline(smtp, lambda: smtp.send_message(msg), timeout)
+    finally:
+        try:
+            _mail_call_with_deadline(smtp, smtp.quit, timeout)
+        except Exception:
+            # 原始发送异常优先；断开的连接也没有必要为了 QUIT 再卡住。
+            pass
+
+
+def send_test_mail(smtp_cfg: dict, from_addr: str, auth_code: str, to_addr: str,
+                    timeout: int = 10, lang: str = "zh-Hans") -> None:
+    """配置弹窗里"发送测试邮件"按钮用：验证账号/授权码/SMTP 是否真的能发信。
+    失败直接抛异常，不吞——这是用户主动触发的诊断动作，需要看到具体错误原因
+    （认证失败/连接超时/…），跟状态变化时的静默尝试（maybe_send_status_change_mail
+    失败要吞，不能打断轮询）诉求相反。lang 跟其他通知邮件一样取 App 界面语言
+    （2026-10-11 起；之前固定简体+英文双语）。"""
+    subject = _mail_tr(lang, "[AI Limit] 测试邮件", "[AI Limit] 測試郵件", "[AI Limit] Test Email")
+    ok_line = _mail_tr(
+        lang,
+        "如果你收到了这封邮件，说明账号、授权码和 SMTP 配置都没问题。",
+        "如果你收到了這封郵件，說明帳號、授權碼和 SMTP 設定都沒問題。",
+        "If you received this, your account, auth code, and SMTP settings are all correct.",
+    )
+    body = _mail_tr(
+        lang,
+        "这是一封测试邮件，用来验证 AI Limit 的邮件通知配置是否正确。\n",
+        "這是一封測試郵件，用來驗證 AI Limit 的郵件通知設定是否正確。\n",
+        "This is a test email to verify your AI Limit mail notification setup.\n",
+    ) + ok_line
+    labels = _mail_labels(lang)
+    html_body = _mail_card_html(
+        preheader=_mail_tr(lang, "账号、授权码和 SMTP 配置都没问题",
+                           "帳號、授權碼和 SMTP 設定都沒問題", "Your mail setup works"),
+        context=_mail_card_context(lang),
+        title=_mail_tr(lang, "测试邮件", "測試郵件", "Test Email"),
+        badge=(_mail_tr(lang, "配置正常", "設定正常", "Setup OK"), "#0A7AFF"),
+        note=ok_line,
+        footnote_lines=[labels["footer"]],
+    )
+    send_notification_mail(smtp_cfg, from_addr, auth_code, to_addr, subject, body,
+                            event_id="test", timeout=timeout, html_body=html_body)
+
+
+def _imap_find_sent_folder(imap_conn, timeout: int = 10):
+    """优先按 IMAP SPECIAL-USE 扩展（RFC 6154）里的 \\Sent 属性精确定位已发送
+    文件夹，主流邮箱服务商基本都带这个标记；找不到再退化到按常见命名遍历——
+    文件夹名称因服务商/语言而异，不能硬编码一个名字了事。"""
+    try:
+        typ, data = _mail_call_with_deadline(imap_conn, imap_conn.list, timeout)
+        if typ == "OK":
+            for line in data or []:
+                text = line.decode(errors="replace") if isinstance(line, bytes) else str(line)
+                if "\\Sent" in text:
+                    name = text.rsplit(' "/" ', 1)[-1].strip().strip('"')
+                    if name:
+                        return name
+    except Exception:
+        pass
+    for candidate in _IMAP_SENT_FOLDER_CANDIDATES:
+        try:
+            typ, _data = _mail_call_with_deadline(
+                imap_conn, lambda candidate=candidate: imap_conn.select(candidate, readonly=True), timeout)
+            if typ == "OK":
+                return candidate
+        except Exception:
+            continue
+    return None
+
+
+def find_recent_notification(imap_cfg: dict, from_addr: str, auth_code: str,
+                              event_id: str, timeout: int = 10) -> bool:
+    """去重核心：发信前先查这个邮箱账号自己的"已发送"目录里，有没有已经发过
+    同一个 event_id 的邮件——两台机器共用同一个邮箱账号，天然是免服务器的
+    跨设备协调点，不需要另搭 KV/锁服务。IMAP 查询失败时保守返回 False（宁可
+    偶尔重复发一封，也不要因为查询失败就永远不发）。"""
+    import imaplib
+
+    try:
+        conn = imaplib.IMAP4_SSL(imap_cfg["imap_host"], imap_cfg["imap_port"], timeout=timeout)
+    except Exception:
+        return False
+    try:
+        _mail_call_with_deadline(conn, lambda: conn.login(from_addr, auth_code), timeout)
+        folder = _imap_find_sent_folder(conn, timeout=timeout)
+        if folder is None:
+            return False
+        typ, _data = _mail_call_with_deadline(
+            conn, lambda: conn.select(folder, readonly=True), timeout)
+        if typ != "OK":
+            return False
+        typ, data = _mail_call_with_deadline(
+            conn, lambda: conn.search(None, f'HEADER X-AI-Limit-Event-Id "{event_id}"'), timeout)
+        if typ != "OK":
+            return False
+        # 某些 IMAP 服务对自定义 HEADER 搜索会返回宽于条件的候选集；不能把
+        # “搜索结果非空”直接当作已发送，否则会把本该投递的提醒静默去重掉。
+        # 逐封读取该头并精确比对，搜索条件只用于缩小候选范围。
+        message_ids = data[0].split() if data else []
+        for message_id in message_ids:
+            typ, payload = _mail_call_with_deadline(
+                conn,
+                lambda message_id=message_id: conn.fetch(
+                    message_id, "(BODY.PEEK[HEADER.FIELDS (X-AI-Limit-Event-Id)])"),
+                timeout)
+            if typ != "OK":
+                continue
+            for item in payload or []:
+                if not isinstance(item, tuple) or not isinstance(item[1], bytes):
+                    continue
+                header = item[1].decode("utf-8", errors="replace")
+                for line in header.splitlines():
+                    name, separator, value = line.partition(":")
+                    if (separator and name.strip().lower() == "x-ai-limit-event-id"
+                            and value.strip() == event_id):
+                        return True
+        return False
+    except Exception:
+        return False
+    finally:
+        try:
+            _mail_call_with_deadline(conn, conn.logout, timeout)
+        except Exception:
+            pass
+
+
+def maybe_send_status_change_mail(state: dict, service_label: str,
+                                   prev_status, new_status: str, component_name: str,
+                                   auth_code: str | None = None,
+                                   lang: str = "zh-Hans") -> None:
+    """后台线程调用的总入口：判断要不要发信、去重查询、发信，全部吞异常——
+    状态轮询不能因为邮件功能出错而中断。是否启用由调用方按服务先判断好了
+    才会调这里（菜单栏 App 的开关是 mail_notify_claude/mail_notify_codex 两个
+    独立字段，这个函数只管账号配置和跳变判断，不认全局开关）。auth_code
+    必须由前台用户动作（保存/测试）时预先取到；后台轮询绝不读取 Keychain，
+    以免在状态异常时意外弹出系统授权框。lang 是发信这一刻的 App 界面语言
+    （由调用方传入，如 self._lang()），只影响邮件文案，不影响去重判定。"""
+    from_addr = (state.get("mail_from") or "").strip()
+    to_addr = (state.get("mail_to") or "").strip() or from_addr
+    if not from_addr or not to_addr:
+        return
+    if not should_notify_status_change(prev_status, new_status):
+        return
+    provider = detect_mail_provider(from_addr)
+    if provider is None:
+        return
+    if not auth_code:
+        return
+    subject, body, event_id, html_body = build_status_change_mail(
+        service_label, new_status, component_name, lang=lang)
+    try:
+        if find_recent_notification(provider, from_addr, auth_code, event_id):
+            return
+        send_notification_mail(provider, from_addr, auth_code, to_addr, subject, body, event_id,
+                               html_body=html_body)
+    except Exception:
+        pass
+
+
+_EARLY_REFRESH_FULL_THRESHOLD = 99
+# 剩余额度达到这个百分比才算"跳回满格"——真实的重置/充值只会让剩余量精确
+# 变成 100%（或因为重置瞬间已经产生了一点新用量而是 99%），不会停在中间值，
+# 用这个阈值本身就排除了普通的接口抖动，不需要另外猜"涨了多少算异常"。
+
+_EARLY_REFRESH_RESET_TOLERANCE_SEC = 60
+# 判断"重置时间有没有变"的容差：同一个重置时间在两次轮询里可能因为时间戳
+# 精度/字符串格式化产生几秒误差，不能要求完全相等。
+
+def _reset_epoch(value) -> float | None:
+    """把 resets_at 统一转成 epoch 秒再比较：Claude 侧是 ISO8601 字符串
+    （如 "2026-09-03T01:00:00Z"），Codex 侧已经是 epoch 数字，两边格式不同。
+    解析失败返回 None。纯函数。"""
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    try:
+        return datetime.datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
+    except Exception:
+        return None
+
+
+def should_notify_early_refresh(prev_reset_at, prev_left_pct,
+                                 new_reset_at, new_left_pct,
+                                 now: float | None = None, *,
+                                 service: str | None = None) -> bool:
+    """原定重置时间未到，剩余额度已回升至接近满格。
+
+    Codex 只用掉 1% 时，也可能提前恢复到 100%。要求此时重置时间同时
+    后移作为佐证。额度一直为 100% 时，重置时间也可能随采样漂移。
+    """
+    if prev_left_pct is None or new_left_pct is None:
+        return False
+    if new_left_pct < _EARLY_REFRESH_FULL_THRESHOLD:
+        return False
+    prev_epoch = _reset_epoch(prev_reset_at)
+    if prev_epoch is None:
+        return False
+    now = time.time() if now is None else now
+    if now >= prev_epoch:
+        return False
+    if prev_left_pct < _EARLY_REFRESH_FULL_THRESHOLD:
+        return True
+    if service == "codex" and prev_left_pct == 99 and new_left_pct == 100:
+        new_epoch = _reset_epoch(new_reset_at)
+        return new_epoch is not None and new_epoch > prev_epoch
+    return False
+
+
+# 字段标签，排版格式参考 strategy-lab（engine/perpetuals/plan_report.py）
+# 交易计划邮件的"超市小票"惯例：固定标签 + 两个空格 + 值，左对齐、每字段
+# 单独一行。2026-09-05 账户所有者要求把这里从大段说明文字改成结构化字段——
+# 理由同 plan_report.py 的注释：字段化比大段文字更容易一眼扫到关键数值。
+def _mail_labels(lang: str) -> dict:
+    # 英文标签不补空格对齐——冒号本身就是视觉锚点（"Service: x" / "Left: y"），
+    # 补空格再接冒号反而显得怪（"Left   : "）。中文、日文用全角冒号，其余半角。
+    return {
+        "service": _mail_tr(lang, "服务", "服務", "Service"),
+        "left": _mail_tr(lang, "剩余", "剩餘", "Left"),
+        "reset": _mail_tr(lang, "重置", "重置", "Reset"),
+        "colon": "：" if lang in ("zh-Hans", "zh-Hant", "ja") else ": ",
+        "footer": _mail_tr(lang, "本邮件由 AI Limit 菜单栏 App 自动发送。",
+                           "本郵件由 AI Limit 選單列 App 自動發送。",
+                           "This email was sent automatically by the AI Limit menu bar app."),
+        "event": _mail_tr(lang, "事件标识", "事件標識", "Event ID"),
+    }
+
+
+def _mail_field(label: str, colon: str, value: str) -> str:
+    # 2026-09-05 账户所有者反馈：字段间只靠空格分隔"感觉不是很专业"。改用冒号
+    # （跟正文最后"事件标识：xxx"那行本来就有的写法一致，风格统一）；没选方括号
+    # `[重置]`——方括号在中文阅读习惯里更像"标签/分类"，冒号才是"字段：值"这种
+    # 键值对最通行的写法，全球邮件/表单里都是这个约定，比方括号更"专业"。
+    return f"{label}{colon}{value}"
+
+
+def build_early_refresh_mail(service_label: str, prev_reset_at, new_reset_at, left_pct,
+                              lang: str = "zh-Hans"):
+    """生成"7 天额度提前刷新"通知邮件的 subject/body/event_id。
+
+    event_id 直接用 new_reset_at 的 epoch 值当身份证——同一个重置时间只
+    通知一次；不像状态变化邮件那样要按时间桶分（那边是"同一严重度随时可能
+    再次跳变"，这边一个重置周期只会成立一次）。lang 只影响 subject/body 文案，
+    不影响 event_id（理由同 build_status_change_mail）。
+
+    body 走"超市小票"字段排版（见 _mail_labels）：只有服务/剩余/重置
+    三个短数值字段，不带任何"建议怎么做"的解读句。2026-09-05 账户所有者
+    实测发现分支间的解读语义不对称——"充满但重置时间不变"确实有时限（到点
+    会正常重置，值得提示"尽快用掉"），但"提前开启新周期"根本没有时限
+    （就是提前拿到一整个正常周期，说"尽快"没有依据）——两个分支复用同一套
+    "给建议"的模板，写错了一次就会给出误导性建议。account owner 明确决定
+    "只报信息，不做解读"：subject 已经讲清楚"发生了什么"（充满不变/新周期），
+    reset 字段值本身也带（不变）/（新周期）后缀，用户看数字自己就能判断
+    要不要着急，邮件不再越俎代庖替用户下结论。"""
+    new_epoch = _reset_epoch(new_reset_at)
+    prev_epoch = _reset_epoch(prev_reset_at)
+    same_window = (
+        prev_epoch is not None and new_epoch is not None
+        and abs(new_epoch - prev_epoch) <= _EARLY_REFRESH_RESET_TOLERANCE_SEC
+    )
+    reset_str = mail_fmt_reset_dt(epoch_to_local(new_epoch), lang) if new_epoch else "?"
+    event_id = f"{service_label}:early_refresh:{new_epoch or 'unknown'}"
+    labels = _mail_labels(lang)
+
+    if same_window:
+        subject = _mail_tr(
+            lang,
+            "{service_label} 7天额度提前充满（原定重置时间不变）",
+            "{service_label} 7天額度提前充滿（原定重置時間不變）",
+            "{service_label} 7-day quota refilled early (reset time unchanged)",
+            service_label=service_label,
+        )
+        # 英文用破折号而不是圆括号接状态词——reset_str 本身已经带一对圆括号
+        # （星期几缩写，如"(Thu)"），英文里连续两对圆括号读着别扭，中文全角
+        # 括号叠用是常见写法（"（周四）...（不变）"没有这个问题），不用改。
+        reset_value = _mail_tr(lang, "{reset_str}（不变）", "{reset_str}（不變）",
+                                "{reset_str} — unchanged", reset_str=reset_str)
+    else:
+        subject = _mail_tr(
+            lang,
+            "{service_label} 7天额度已提前开启新周期",
+            "{service_label} 7天額度已提前開啟新週期",
+            "{service_label} 7-day quota started a new cycle early",
+            service_label=service_label,
+        )
+        reset_value = _mail_tr(lang, "{reset_str}（新周期）", "{reset_str}（新週期）",
+                                "{reset_str} — new cycle", reset_str=reset_str)
+
+    event_line = f"{labels['event']}{labels['colon']}{event_id}"
+    # 不再重复一行"{service} 7天额度提前刷新"当正文标题——subject 本身已经把
+    # 这句话讲完了（2026-09-05 账户所有者真机截图指出：正文第一行和邮件标题
+    # 内容重复），字段区直接就是正文第一部分。分隔用空行代替分隔线（不用
+    # "─"/"-"这类实际字符）：邮箱 App 收件箱列表的预览摘要普遍会把连续空白/
+    # 换行折叠掉、直接跳到下一段有实际字符的内容拼接展示（真机验证过：哪怕
+    # 分隔线前只隔一个空行，预览照样把分隔线当第二行显示出来）——分隔线本身
+    # 是"有字符"的一行，跳不过去；纯空行则会被跳过，不占预览位置。
+    lines = [
+        _mail_field(labels["reset"], labels["colon"], reset_value),
+        _mail_field(labels["left"], labels["colon"], f"{left_pct}%"),
+        _mail_field(labels["service"], labels["colon"], service_label),
+        "",
+        labels["footer"],
+        event_line,
+    ]
+    body = "\n".join(lines)
+    # 卡片里"不变/新周期"放进标题旁的蓝色标签（约束 37：蓝色给信息提示，
+    # 不用状态色），重置行只留时间本身，避免同一句话出现两遍。
+    html_body = _mail_card_html(
+        preheader=f"{labels['left']} {left_pct}% · {labels['reset']} {reset_str}",
+        context=_mail_card_context(lang),
+        title=_mail_tr(lang, "{service_label} 7天额度提前刷新",
+                       "{service_label} 7天額度提前刷新",
+                       "{service_label} 7-day quota refreshed early", service_label=service_label),
+        # "新周期"实心蓝（同菜单里新模型的"新"徽章，都是"新"的意味）、
+        # "重置时间不变"灰色线框（中性）——2026-10-11 账户所有者指出两者同为
+        # 实心蓝没有区分度；曾提议橙框，但橙色在这里是"部分中断"的状态色。
+        badge=((_mail_tr(lang, "重置时间不变", "重置時間不變", "Reset unchanged"), _MAIL_MUTE, "#c7c7cc")
+               if same_window else (_mail_tr(lang, "新周期", "新週期", "New cycle"), "#0A7AFF")),
+        hero=(f"{left_pct}%", labels["left"]),
+        rows=[(labels["reset"], reset_str)],
+        footnote_lines=[labels["footer"], event_line],
+    )
+    return subject, body, event_id, html_body
+
+
+def maybe_send_early_refresh_mail(state: dict, service_label: str,
+                                   prev_reset_at, prev_left_pct,
+                                   new_reset_at, new_left_pct,
+                                   auth_code: str | None = None,
+                                   lang: str = "zh-Hans") -> dict:
+    """后台线程调用的总入口，跟 maybe_send_status_change_mail 是同一套模式：
+    判断跳变→查账号配置→查授权码→跨设备去重→发信，全部吞异常——状态轮询
+    不能因为邮件功能出错而中断。是否启用（mail_notify_{service}_early_refresh）
+    由调用方先判断好了才会调这里。lang 含义同 maybe_send_status_change_mail。"""
+    from_addr = (state.get("mail_from") or "").strip()
+    to_addr = (state.get("mail_to") or "").strip() or from_addr
+    if not from_addr or not to_addr:
+        return {"outcome": "missing_address"}
+    if not should_notify_early_refresh(prev_reset_at, prev_left_pct, new_reset_at, new_left_pct,
+                                       service=service_label.casefold()):
+        return {"outcome": "not_early_refresh"}
+    provider = detect_mail_provider(from_addr)
+    if provider is None:
+        return {"outcome": "unsupported_provider"}
+    if not auth_code:
+        return {"outcome": "missing_session_auth_code"}
+    subject, body, event_id, html_body = build_early_refresh_mail(
+        service_label, prev_reset_at, new_reset_at, new_left_pct, lang=lang)
+    try:
+        if find_recent_notification(provider, from_addr, auth_code, event_id):
+            return {"outcome": "already_sent", "event_id": event_id}
+        send_notification_mail(provider, from_addr, auth_code, to_addr, subject, body, event_id,
+                               html_body=html_body)
+        return {"outcome": "sent", "event_id": event_id}
+    except Exception as e:
+        # 后台刷新不能被邮件错误中断；调用方会记录不含秘密的失败类别并重试。
+        return {"outcome": "failed", "event_id": event_id,
+                "error_type": type(e).__name__}
+
+
 def _claude_web_get(path: str, headers: dict, timeout: int) -> dict:
     import urllib.request
     import urllib.error
@@ -800,13 +1878,13 @@ def _claude_web_get(path: str, headers: dict, timeout: int) -> dict:
 
 
 def live_claude_usage(timeout: int = CLAUDE_WEB_TIMEOUT_SEC,
-                      browser: str = "auto") -> dict:
+                      browser: str = "auto", account: str | None = None) -> dict:
     """
     通过浏览器 session cookie 调用 claude.ai/api/organizations/{org}/usage。
     返回形如 {"five_hour": {...}, "seven_day": {...}} 的 dict。
     """
     org_id, headers = _claude_web_context(
-        "https://claude.ai/settings/usage", browser=browser)
+        "https://claude.ai/settings/usage", browser=browser, account=account)
     return _claude_web_get(
         f"/api/organizations/{org_id}/usage",
         headers,
@@ -815,17 +1893,21 @@ def live_claude_usage(timeout: int = CLAUDE_WEB_TIMEOUT_SEC,
 
 
 def live_claude_plan(timeout: int = CLAUDE_WEB_TIMEOUT_SEC,
-                     browser: str = "auto") -> str | None:
+                     browser: str = "auto", account: str | None = None) -> str | None:
     """
     读取 Claude 活跃组织能力，映射为用户可见套餐名；没有可靠字段时返回 None。
     """
     org_id, headers = _claude_web_context(
-        "https://claude.ai/settings/billing", browser=browser)
+        "https://claude.ai/settings/billing", browser=browser, account=account)
     data = _claude_web_get(
         f"/api/organizations/{org_id}",
         headers,
         timeout,
     )
+    return _claude_plan_from(data)
+
+
+def _claude_plan_from(data: dict) -> str | None:
     capabilities = set(data.get("capabilities") or [])
     raven_type = data.get("raven_type")
     if raven_type == "enterprise":
@@ -1096,7 +2178,7 @@ class CodexAuthError(CodexWebError):
     pass
 
 
-def _load_chatgpt_cookies(browser: str = "auto"):
+def _load_chatgpt_cookies(browser: str = "auto", account: str | None = None):
     try:
         import browser_cookie3
     except ImportError:
@@ -1105,33 +2187,29 @@ def _load_chatgpt_cookies(browser: str = "auto"):
             "未安裝 browser_cookie3，請先執行：pip install browser-cookie3",
             "browser_cookie3 not installed, run: pip install browser-cookie3",
         ))
-    errs = []
-    if browser == "firefox":
-        loaders = [("Firefox", browser_cookie3.firefox)]
-    else:
-        loaders = [("Chrome", browser_cookie3.chrome), ("Firefox", browser_cookie3.firefox)]
-        if IS_WINDOWS:
-            loaders.insert(1, ("Edge", browser_cookie3.edge))
-    for name, loader in loaders:
-        try:
-            jar = loader(domain_name=".chatgpt.com")
-            cookies = [(c.name, c.value) for c in jar]
-            if cookies:
-                return cookies
-        except Exception as e:
-            errs.append(f"{name}: {e}")
+    prefer = _ACCOUNT_PREF["codex"] if account is None else account
+    cookies, errs = _load_browser_cookies(browser_cookie3, ".chatgpt.com", browser, _chatgpt_logged_in,
+                                          prefer=prefer, key_fn=_codex_account_key)
+    if cookies:
+        return cookies
+    if prefer and browser == "auto":
+        raise CodexWebError(t(
+            "找不到所选的 Codex 账号，请在菜单「Codex 账号」里重新选择，或在对应浏览器重新登录 chatgpt.com",
+            "找不到所選的 Codex 帳號，請在選單「Codex 帳號」裡重新選擇，或在對應瀏覽器重新登入 chatgpt.com",
+            "The selected Codex account was not found. Pick another in the Codex account menu, or sign in to chatgpt.com in that browser again",
+        ), kind="browser_session")
     detail = f" ({'; '.join(errs)})" if errs else ""
-    hint_zh = "，请先在浏览器登录 chatgpt.com"
-    hint_hant = "，請先在瀏覽器登入 chatgpt.com"
-    hint_en = ", please log in to chatgpt.com in your browser"
+    hint = t("，请先在浏览器登录 chatgpt.com", "，請先在瀏覽器登入 chatgpt.com",
+             ", please log in to chatgpt.com in your browser")
     if IS_WINDOWS:
-        hint_zh += "（Windows 上 Chrome/Edge 因新版加密保护无法读取 Cookie，请改用 Firefox 登录后重试）"
-        hint_hant += "（Windows 上 Chrome/Edge 因新版加密保護無法讀取 Cookie，請改用 Firefox 登入後重試）"
-        hint_en += " (on Windows, Chrome/Edge cookies can't be read due to App-Bound Encryption — please log in via Firefox instead)"
+        hint += t("（Windows 上 Chrome/Edge 因新版加密保护无法读取 Cookie，请改用 Firefox 登录后重试）",
+                  "（Windows 上 Chrome/Edge 因新版加密保護無法讀取 Cookie，請改用 Firefox 登入後重試）",
+                  " (on Windows, Chrome/Edge cookies can't be read due to App-Bound Encryption — please log in via Firefox instead)")
     raise CodexWebError(t(
-        f"无法读取 chatgpt.com cookie{detail}{hint_zh}",
-        f"無法讀取 chatgpt.com cookie{detail}{hint_hant}",
-        f"cannot read chatgpt.com cookies{detail}{hint_en}",
+        "无法读取 chatgpt.com cookie{detail}{hint}",
+        "無法讀取 chatgpt.com cookie{detail}{hint}",
+        "cannot read chatgpt.com cookies{detail}{hint}",
+        detail=detail, hint=hint,
     ), kind="browser_session")
 
 
@@ -1208,7 +2286,7 @@ def _normalize_web_rate_limits(data: dict) -> dict:
     }
 
 
-def live_codex_web_usage(timeout: int = CLAUDE_WEB_TIMEOUT_SEC, browser: str = "auto"):
+def live_codex_web_usage(timeout: int = CLAUDE_WEB_TIMEOUT_SEC, browser: str = "auto", account: str | None = None):
     """
     通过浏览器 cookie 读取 chatgpt.com 的 Codex usage 接口。
 
@@ -1219,7 +2297,7 @@ def live_codex_web_usage(timeout: int = CLAUDE_WEB_TIMEOUT_SEC, browser: str = "
     """
     import urllib.request
     import urllib.error
-    cookies = _load_chatgpt_cookies(browser=browser)
+    cookies = _load_chatgpt_cookies(browser=browser, account=account)
     cookie_header = "; ".join(f"{n}={v}" for n, v in cookies)
     token = _get_chatgpt_access_token(cookie_header, timeout)
     req = urllib.request.Request(
@@ -1233,9 +2311,10 @@ def live_codex_web_usage(timeout: int = CLAUDE_WEB_TIMEOUT_SEC, browser: str = "
         if e.code in (401, 403):
             raise CodexAuthError(
                 t(
-                    f"HTTP {e.code}：未登录 ChatGPT 或无 Codex 权限（可能未订阅，或需重新登录）",
-                    f"HTTP {e.code}：未登入 ChatGPT 或無 Codex 權限（可能未訂閱，或需重新登入）",
-                    f"HTTP {e.code}: not signed in to ChatGPT or no Codex access (subscription may be required)",
+                    "HTTP {code}：未登录 ChatGPT 或无 Codex 权限（可能未订阅，或需重新登录）",
+                    "HTTP {code}：未登入 ChatGPT 或無 Codex 權限（可能未訂閱，或需重新登入）",
+                    "HTTP {code}: not signed in to ChatGPT or no Codex access (subscription may be required)",
+                    code=e.code,
                 )
             )
         raise CodexWebError(f"HTTP {e.code}")
@@ -1300,12 +2379,13 @@ def current_codex_rate_limits():
       3. 本地快照（~/.codex/sessions/）
     """
     reasons = []
+    selected_account = _ACCOUNT_PREF["codex"]
 
     # 1. web 优先：不触发窗口，安全
     try:
         ts, rl = live_codex_web_usage()
         resets_at = (rl.get("primary") or {}).get("resets_at")
-        if resets_at:
+        if resets_at and not selected_account:
             _save_window_cache(float(resets_at))
         return ts, rl, "web", None
     except CodexAuthError as e:
@@ -1315,6 +2395,10 @@ def current_codex_rate_limits():
         reasons.append(f"web: {e}")
     except Exception as e:
         reasons.append(f"web: {e.__class__.__name__}: {e}")
+
+    if selected_account:
+        # The local CLI session and its cached window are not tied to this browser account.
+        return None, None, "selected_account", reasons[0]
 
     # 2. app-server：仅在安全条件下调用
     cached_expiry = _load_window_cache()
@@ -1433,17 +2517,19 @@ SEP = "─" * 52
 
 
 def render_claude(totals: dict, since: datetime.datetime, days_count: int,
-                  web_data: dict = None, web_error: str = None, detail: bool = False):
+                  web_data: dict = None, web_error: str = None, detail: bool = False,
+                  *, show_without_logs: bool = False):
     title = "Claude Code"
     print(f"\n{_DIM}{SEP}{_RST}")
     print(f"{_BOLD}{title.center(52)}{_RST}")
     print()
     since_local = since.astimezone(TZ_LOCAL)
-    print(f"  {_DIM}{t('统计自', '統計自', 'Since')}: {fmt_dt(since_local)}  ({t(f'近 {days_count} 天', f'近 {days_count} 天', f'last {days_count} days')}){_RST}")
+    print(f"  {_DIM}{t('统计自', '統計自', 'Since')}: {fmt_dt(since_local)}  ({t('近 {days_count} 天', '近 {days_count} 天', 'last {days_count} days', days_count=days_count)}){_RST}")
 
     if not totals:
         print(t("  （该时间段无记录）", "  （該時間段無記錄）", "  (no records in this period)"))
-        return
+        if not show_without_logs:
+            return
 
     active = {m: d for m, d in totals.items() if m != "<synthetic>"}
     grand_out = sum(d["output"] for d in active.values())
@@ -1458,17 +2544,17 @@ def render_claude(totals: dict, since: datetime.datetime, days_count: int,
             if show_ratio:
                 pct = d["output"] / grand_out * 100
                 pct_s = '<1%' if pct < 1 else f'{pct:.0f}%'
-                ratio_str = t(f"  (占总输出 {pct_s})", f"  (佔總輸出 {pct_s})", f"  ({pct_s} of total output)")
+                ratio_str = t("  (占总输出 {pct_s})", "  (佔總輸出 {pct_s})", "  ({pct_s} of total output)", pct_s=pct_s)
             else:
                 ratio_str = ""
             print(f"  {model}")
             print(f"    {t('调用次数', '調用次數', 'Calls')}: {d['calls']:,}")
-            print(f"    {t('输入合计', '輸入合計', 'Input')}: {fmt_tokens(total_in):>8}  ({t(f'缓存命中 {cache_pct:.0f}%', f'快取命中 {cache_pct:.0f}%', f'cache hit {cache_pct:.0f}%')})")
+            print(f"    {t('输入合计', '輸入合計', 'Input')}: {fmt_tokens(total_in):>8}  ({t('缓存命中 {cache_pct:.0f}%', '快取命中 {cache_pct:.0f}%', 'cache hit {cache_pct:.0f}%', cache_pct=cache_pct)})")
             print(f"    {t('输出合计', '輸出合計', 'Output')}: {fmt_tokens(d['output']):>8}{ratio_str}")
             actual_days = len(d["days"])
             if actual_days > 0:
                 rate = d["output"] / actual_days
-                print(f"    {t('日均输出', '日均輸出', 'Daily avg')}: {fmt_tokens(int(rate)):>8}  ({t(f'共 {actual_days} 天有记录', f'共 {actual_days} 天有記錄', f'{actual_days} days recorded')})")
+                print(f"    {t('日均输出', '日均輸出', 'Daily avg')}: {fmt_tokens(int(rate)):>8}  ({t('共 {actual_days} 天有记录', '共 {actual_days} 天有記錄', '{actual_days} days recorded', actual_days=actual_days)})")
             print()
 
     print(f"  {t('总输出', '總輸出', 'Total output')}: {_BOLD}{fmt_tokens(grand_out)}{_RST}  |  {t('净输入(非缓存)', '淨輸入(非快取)', 'Net input (non-cache)')}: {_BOLD}{fmt_tokens(grand_in_net)}{_RST}")
@@ -1496,7 +2582,7 @@ def render_claude(totals: dict, since: datetime.datetime, days_count: int,
                 used = float(win.get("utilization", 0))
                 remaining = remaining_percent(used)
                 r_str = f"{_bc(remaining)}{_BOLD}{remaining:.0f}%{_RST}"
-                print(f"  {label}  {_colored_bar(remaining)}  {t(f'剩余 {r_str}  {_DIM}(已用 {used:.0f}%){_RST}', f'剩餘 {r_str}  {_DIM}(已用 {used:.0f}%){_RST}', f'left {r_str}  {_DIM}(used {used:.0f}%){_RST}')}")
+                print(f"  {label}  {_colored_bar(remaining)}  {t('剩余 {r_str}  {_DIM}(已用 {used:.0f}%){_RST}', '剩餘 {r_str}  {_DIM}(已用 {used:.0f}%){_RST}', 'left {r_str}  {_DIM}(used {used:.0f}%){_RST}', r_str=r_str, _DIM=_DIM, used=used, _RST=_RST)}")
                 resets_at = win.get("resets_at")
                 reset_dt = None
                 if resets_at:
@@ -1514,7 +2600,7 @@ def render_claude(totals: dict, since: datetime.datetime, days_count: int,
                         rate = used / (elapsed.total_seconds() / 3600)
                         if rate > 0:
                             hours_left = remaining / rate
-                            print(f"\n  📊 {_DIM}{t(f'按当前速率 ({rate:.1f}%/小时)，剩余 {remaining:.0f}% 约可用', f'按目前速率 ({rate:.1f}%/小時)，剩餘 {remaining:.0f}% 約可用', f'At current rate ({rate:.1f}%/hr), {remaining:.0f}% left ≈')}{_RST} {_BOLD}{hours_left:.0f} {t('小时', '小時', 'hrs')}{_RST}")
+                            print(f"\n  📊 {_DIM}{t('按当前速率 ({rate:.1f}%/小时)，剩余 {remaining:.0f}% 约可用', '按目前速率 ({rate:.1f}%/小時)，剩餘 {remaining:.0f}% 約可用', 'At current rate ({rate:.1f}%/hr), {remaining:.0f}% left ≈', rate=rate, remaining=remaining)}{_RST} {_BOLD}{hours_left:.0f} {t('小时', '小時', 'hrs')}{_RST}")
                             printed_estimate = True
                 if not printed_estimate:
                     print()
@@ -1541,9 +2627,9 @@ def _rolling_window_label(window_minutes):
     hours = window_minutes / 60
     if hours < 24:
         n = round(hours) or 1
-        return t(f"{n}小时滚动窗", f"{n}小時滾動窗", f"{n}-hour window")
+        return t("{n}小时滚动窗", "{n}小時滾動窗", "{n}-hour window", n=n)
     days = round(hours / 24)
-    return t(f"{days}天滚动窗  ", f"{days}天滾動窗  ", f"{days}-day window ")
+    return t("{days}天滚动窗  ", "{days}天滾動窗  ", "{days}-day window ", days=days)
 
 
 def _classify_codex_windows(rl):
@@ -1574,7 +2660,7 @@ def _print_codex_window_row(label, window, *, source, data_age_min, now_local, m
     """打印一档 Codex 额度窗口；window=None 时打印占位行（标签 + "?"）而不是
     直接跳过——见 _classify_codex_windows 的 docstring，缺数据可能只是临时的。"""
     if window is None:
-        print(f"  {label}  {_colored_bar(0)}  {t(f'剩余 ?  {_DIM}({missing_note}){_RST}', f'剩餘 ?  {_DIM}({missing_note}){_RST}', f'left ?  {_DIM}({missing_note}){_RST}')}")
+        print(f"  {label}  {_colored_bar(0)}  {t('剩余 ?  {_DIM}({missing_note}){_RST}', '剩餘 ?  {_DIM}({missing_note}){_RST}', 'left ?  {_DIM}({missing_note}){_RST}', _DIM=_DIM, missing_note=missing_note, _RST=_RST)}")
         return False
     pct = window.get("used_percent", 0)
     remaining = remaining_percent(pct)
@@ -1584,22 +2670,22 @@ def _print_codex_window_row(label, window, *, source, data_age_min, now_local, m
     if stale:
         if reset and now_local >= reset:
             full_str = f"{_OK}{_BOLD}100%{_RST}"
-            print(f"  {label}  {_colored_bar(100)}  {t(f'剩余 {full_str}  {_DIM}(推断：CLI 无新记录，可能漏检 Cloud){_RST}', f'剩餘 {full_str}  {_DIM}(推斷：CLI 無新記錄，可能漏檢 Cloud){_RST}', f'left {full_str}  {_DIM}(inferred: no new CLI usage; Cloud may be missed){_RST}')}")
+            print(f"  {label}  {_colored_bar(100)}  {t('剩余 {full_str}  {_DIM}(推断：CLI 无新记录，可能漏检 Cloud){_RST}', '剩餘 {full_str}  {_DIM}(推斷：CLI 無新記錄，可能漏檢 Cloud){_RST}', 'left {full_str}  {_DIM}(inferred: no new CLI usage; Cloud may be missed){_RST}', full_str=full_str, _DIM=_DIM, _RST=_RST)}")
             print(f"  {_DIM}{t('重置时间', '重置時間', 'Reset at')}: {fmt_reset_dt(reset)}{_RST}")
         elif reset:
-            print(f"  {label}  {_DIM}{t(f'快照已过期，预计 {fmt_reset_dt(reset)} 后恢复', f'快照已過期，預計 {fmt_reset_dt(reset)} 後恢復', f'snapshot expired, expected reset at {fmt_reset_dt(reset)}')}{_RST}")
+            print(f"  {label}  {_DIM}{t('快照已过期，预计 {reset_text} 后恢复', '快照已過期，預計 {reset_text} 後恢復', 'snapshot expired, expected reset at {reset_text}', reset_text=fmt_reset_dt(reset))}{_RST}")
         else:
             age_h = data_age_min / 60
-            print(f"  {label}  {_DIM}{t(f'快照已过期 ({age_h:.0f}h 前)', f'快照已過期 ({age_h:.0f}h 前)', f'snapshot expired ({age_h:.0f}h ago)')}{_RST}  →  {CODEX_USAGE_URL}")
+            print(f"  {label}  {_DIM}{t('快照已过期 ({age_h:.0f}h 前)', '快照已過期 ({age_h:.0f}h 前)', 'snapshot expired ({age_h:.0f}h ago)', age_h=age_h)}{_RST}  →  {CODEX_USAGE_URL}")
     else:
         r_str = f"{_bc(remaining)}{_BOLD}{remaining:.0f}%{_RST}"
-        print(f"  {label}  {_colored_bar(remaining)}  {t(f'剩余 {r_str}  {_DIM}(已用 {pct:.0f}%){_RST}', f'剩餘 {r_str}  {_DIM}(已用 {pct:.0f}%){_RST}', f'left {r_str}  {_DIM}(used {pct:.0f}%){_RST}')}")
+        print(f"  {label}  {_colored_bar(remaining)}  {t('剩余 {r_str}  {_DIM}(已用 {pct:.0f}%){_RST}', '剩餘 {r_str}  {_DIM}(已用 {pct:.0f}%){_RST}', 'left {r_str}  {_DIM}(used {pct:.0f}%){_RST}', r_str=r_str, _DIM=_DIM, pct=pct, _RST=_RST)}")
         if reset:
             print(f"  {_DIM}{t('重置时间', '重置時間', 'Resets at')}: {fmt_reset_dt(reset)}{_RST}")
     return stale
 
 
-def render_codex(since: datetime.datetime):
+def render_codex(since: datetime.datetime) -> bool:
     title = "CodeX (OpenAI GPT-5)"
     print(f"\n{_DIM}{SEP}{_RST}")
     print(f"{_BOLD}{title.center(52)}{_RST}")
@@ -1608,13 +2694,13 @@ def render_codex(since: datetime.datetime):
     ts, rl, source, fallback_reason = current_codex_rate_limits()
     if not rl:
         if source == "no_access":
-            print(f"  {_WARN}{t('未检测到 Codex 权限', '未偵測到 Codex 權限', 'No Codex access detected')}{_RST}")
+            print(f"  {_WRN}{t('未检测到 Codex 权限', '未偵測到 Codex 權限', 'No Codex access detected')}{_RST}")
             print(f"  {_DIM}{fallback_reason}{_RST}")
         else:
             if fallback_reason:
                 print(f"  {t('实时读取失败', '實時讀取失敗', 'Live fetch failed')}: {fmt_error(fallback_reason)}")
             print(t("  （未找到 CodeX 数据）", "  （未找到 CodeX 資料）", "  (no CodeX data found)"))
-        return
+        return False
 
     now_local = datetime.datetime.now(TZ_LOCAL)
     ts_local = ts.astimezone(TZ_LOCAL)
@@ -1675,7 +2761,8 @@ def render_codex(since: datetime.datetime):
             rate_per_hour = w_pct / (elapsed_since_reset.total_seconds() / 3600)
             if rate_per_hour > 0:
                 hours_left = remaining_pct / rate_per_hour
-                print(f"\n  📊 {_DIM}{t(f'按当前速率 ({rate_per_hour:.1f}%/小时)，剩余 {remaining_pct:.0f}% 约可用', f'按目前速率 ({rate_per_hour:.1f}%/小時)，剩餘 {remaining_pct:.0f}% 約可用', f'At current rate ({rate_per_hour:.1f}%/hr), {remaining_pct:.0f}% left ≈')}{_RST} {_BOLD}{hours_left:.0f} {t('小时', '小時', 'hrs')}{_RST}")
+                print(f"\n  📊 {_DIM}{t('按当前速率 ({rate_per_hour:.1f}%/小时)，剩余 {remaining_pct:.0f}% 约可用', '按目前速率 ({rate_per_hour:.1f}%/小時)，剩餘 {remaining_pct:.0f}% 約可用', 'At current rate ({rate_per_hour:.1f}%/hr), {remaining_pct:.0f}% left ≈', rate_per_hour=rate_per_hour, remaining_pct=remaining_pct)}{_RST} {_BOLD}{hours_left:.0f} {t('小时', '小時', 'hrs')}{_RST}")
+    return True
 
 
 def render_summary():
@@ -1729,9 +2816,10 @@ def render_menubar_history(minutes: int = 120):
                 rows.append(rec)
     except FileNotFoundError:
         print(t(
-            f"未找到菜单栏历史：{_MENUBAR_HISTORY_PATH}",
-            f"未找到選單列歷史記錄：{_MENUBAR_HISTORY_PATH}",
-            f"Menubar history not found: {_MENUBAR_HISTORY_PATH}",
+            "未找到菜单栏历史：{_MENUBAR_HISTORY_PATH}",
+            "未找到選單列歷史記錄：{_MENUBAR_HISTORY_PATH}",
+            "Menubar history not found: {_MENUBAR_HISTORY_PATH}",
+            _MENUBAR_HISTORY_PATH=_MENUBAR_HISTORY_PATH,
         ))
         return
 
@@ -1756,6 +2844,274 @@ def render_menubar_history(minutes: int = 120):
 
 # ── 主入口 ────────────────────────────────────────────────────────────────────
 
+def _cli_error(message):
+    print(message, file=sys.stderr)
+    return 1
+
+
+def _cli_accounts(args):
+    try:
+        accounts = scan_accounts(args.service)
+    except ImportError:
+        return _cli_error(t("未安装 browser_cookie3，请先运行: pip install browser-cookie3",
+                            "未安裝 browser_cookie3，請先執行：pip install browser-cookie3",
+                            "browser_cookie3 not installed, run: pip install browser-cookie3"))
+    for account in accounts:
+        print(f"{account['value']}\t{account['label']}")
+    if not accounts:
+        print(t("未找到已登录的账号。", "找不到已登入的帳號。", "No signed-in accounts found."))
+    return 0
+
+
+def _cli_models(args):
+    feed = fetch_models_feed()
+    if not models_feed_usable(feed):
+        return _cli_error(t("最新模型价格暂不可用。", "最新模型價格暫不可用。",
+                            "Latest model prices unavailable."))
+    query = args.query.casefold()
+    today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+    matches = []
+    for model in feed["models"]:
+        if not isinstance(model, dict) or not isinstance(model.get("id"), str):
+            continue
+        if args.vendor and model.get("vendor") != args.vendor:
+            continue
+        shutdown = model.get("shutdown")
+        if model.get("status") == "retired" or (isinstance(shutdown, str) and shutdown and shutdown <= today):
+            continue
+        if not args.all_models and model.get("verified") not in ("official", "mismatch"):
+            continue
+        name = str(model.get("name") or model["id"])
+        if query in model["id"].casefold() or query in name.casefold():
+            matches.append(model)
+    if not matches:
+        print(t("没有匹配的模型。", "沒有符合的模型。", "No matching models."))
+        return 0
+    unit = t("美元 / 百万词元", "美元 / 百萬詞元", "USD per million tokens")
+    print(f"{feed['updated_at']} · {unit}")
+    print("ID\t" + t("输入合计", "輸入合計", "Input") + "\t" +
+          t("输出合计", "輸出合計", "Output") + "\t" +
+          t("缓存读取", "快取讀取", "Cache read") + "\t" +
+          t("数据来源", "資料來源", "Source"))
+    for model in sorted(matches, key=lambda item: item["id"]):
+        prices = ("—" if model.get(field) is None else str(model[field])
+                  for field in ("input", "output", "cache_read"))
+        print("\t".join((model["id"], *prices, model.get("verified") or "—")))
+    return 0
+
+
+_CLI_MAIL_SWITCHES = {
+    "claude_status": "mail_notify_claude",
+    "codex_status": "mail_notify_codex",
+    "claude_early_refresh": "mail_notify_claude_early_refresh",
+    "codex_early_refresh": "mail_notify_codex_early_refresh",
+}
+
+_CLI_MAIL_COMPONENTS = {
+    service: {key: ("App" if key == "codex_app" else name)
+              for key, _, name in status_channels(service)
+              if key not in ("claude_cowork", "chatgpt_work")}
+    for service in ("claude", "codex")
+}
+
+
+class _CliMailError(Exception):
+    """A translated error message safe to display in the terminal."""
+
+
+def _cli_mail_state_path():
+    return pathlib.Path(os.environ.get("AI_LIMIT_STATE_PATH") or
+                        pathlib.Path.home() / ".ai-limit-menubar.json").resolve()
+
+
+def _cli_read_mail_state(path):
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    if not isinstance(state, dict):
+        raise ValueError("invalid preferences")
+    return state
+
+
+def _cli_check_mail_writer():
+    # The installed menu bar process saves its in-memory preferences as a whole.
+    patterns = (
+        ("-f", r"/Contents/MacOS/[a]i-limit([[:space:]]|$)"),
+        ("-x", "AI Limit"),
+        ("-f", r"[a]i-limit-app\.py([[:space:]]|$)"),
+    )
+    for mode, pattern in patterns:
+        result = subprocess.run(["/usr/bin/pgrep", "-U", str(os.getuid()), mode, pattern],
+                                capture_output=True, timeout=5)
+        if result.returncode == 0:
+            raise _CliMailError(t("请先退出 AI Limit，再修改邮件设置。",
+                                  "請先結束 AI Limit，再修改郵件設定。",
+                                  "Quit AI Limit before changing mail settings."))
+        if result.returncode != 1 or result.stderr:
+            raise _CliMailError(t("无法确认 AI Limit 是否在运行。", "無法確認 AI Limit 是否在執行。",
+                                  "Could not check whether AI Limit is running."))
+
+
+def _cli_mail_address(address):
+    return isinstance(address, str) and re.fullmatch(r"[^@\s<>]+@[^@\s<>]+", address)
+
+
+def _cli_mail_provider(address):
+    if not _cli_mail_address(address):
+        raise _CliMailError(t("邮箱地址无效。", "郵箱地址無效。", "Invalid email address."))
+    provider = detect_mail_provider(address)
+    if provider is None:
+        raise _CliMailError(t("暂不支持该邮箱", "暫不支援該郵箱", "Unsupported email provider"))
+    return provider
+
+
+def _cli_mail_components(state, service):
+    # Match the existing macOS preferences, which still store display names.
+    selection = state.get(f"mail_notify_{service}_components")
+    if not isinstance(selection, list):
+        selection = state.get(f"{service}_status_components")
+    if not isinstance(selection, list):
+        return status_default_selection(service)
+    return [key for key, name in _CLI_MAIL_COMPONENTS[service].items() if name in selection]
+
+
+def _cli_mail_auth_code(sender):
+    code, error = mail_get_auth_code_ex(sender)
+    if error:
+        raise _CliMailError(t("无法读取钥匙串。", "無法讀取鑰匙圈。", "Could not read Keychain.") +
+                            f" ({error})")
+    return code
+
+
+def _cli_save_mail_state(path, original, state, sender, new_code, old_code):
+    import tempfile
+
+    # Stage the JSON before touching Keychain. Never write either password to disk.
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                     prefix=f".{path.name}.", delete=False) as staged:
+        temporary = pathlib.Path(staged.name)
+        try:
+            json.dump(state, staged, ensure_ascii=False, indent=2)
+            staged.write("\n")
+            staged.close()
+            _cli_check_mail_writer()
+            if new_code:
+                mail_set_auth_code(sender, new_code)
+            try:
+                _cli_check_mail_writer()
+                if _cli_read_mail_state(path) != original:
+                    raise _CliMailError(t("邮件设置已变化，请重试。", "郵件設定已變更，請重試。",
+                                          "Mail settings changed. Try again."))
+                os.replace(temporary, path)
+            except Exception:
+                if new_code and old_code:
+                    mail_set_auth_code(sender, old_code)
+                elif new_code:
+                    mail_delete_auth_code(sender)
+                raise
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def _cli_configure_mail(path, args):
+    import fcntl
+    import getpass
+
+    _cli_check_mail_writer()
+    updates = {key: getattr(args, option) == "on" for option, key in _CLI_MAIL_SWITCHES.items()
+               if getattr(args, option) is not None}
+    for service, components in _CLI_MAIL_COMPONENTS.items():
+        values = getattr(args, f"{service}_components")
+        if values is not None:
+            updates[f"mail_notify_{service}_components"] = [
+                name for key, name in components.items() if key in values]
+    if args.sender is not None:
+        updates["mail_from"] = args.sender.strip()
+        _cli_mail_provider(updates["mail_from"])
+    if args.recipient is not None:
+        updates["mail_to"] = args.recipient.strip()
+        if updates["mail_to"] and not _cli_mail_address(updates["mail_to"]):
+            raise _CliMailError(t("邮箱地址无效。", "郵箱地址無效。", "Invalid email address."))
+    new_code = None
+    if args.set_auth_code:
+        if not sys.stdin.isatty():
+            raise _CliMailError(t("请在交互式终端输入邮箱授权码。",
+                                  "請在互動式終端機輸入郵箱授權碼。",
+                                  "Enter the mail app password in an interactive terminal."))
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            new_code = getpass.getpass(t("邮箱授权码", "郵箱授權碼", "Mail app password") + ": ").strip()
+        if not new_code:
+            raise _CliMailError(t("缺少授权码", "缺少授權碼", "Auth code required"))
+    with path.with_name(path.name + ".lock").open("a", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        original = _cli_read_mail_state(path)
+        old_sender = original.get("mail_from", "")
+        state = {**original, **updates}
+        sender = state.get("mail_from", "")
+        enabled = any(state.get(key) is True for key in _CLI_MAIL_SWITCHES.values())
+        if enabled or new_code:
+            _cli_mail_provider(sender)
+        for service, name in (("claude", "Claude Code"), ("codex", "CodeX")):
+            if state.get(f"mail_notify_{service}") is True and not _cli_mail_components(state, service):
+                raise _CliMailError(t("请至少为 {names} 选择一个邮件监控的状态组件。",
+                                      "請至少為 {names} 選擇一個郵件監控的狀態元件。",
+                                      "Select at least one status component to notify for {names}.", names=name))
+        old_code = _cli_mail_auth_code(sender) if enabled or new_code else None
+        if enabled and not (new_code or old_code):
+            raise _CliMailError(t("缺少授权码", "缺少授權碼", "Auth code required"))
+        if new_code or old_code:
+            state["mail_auth_code_saved"] = True
+        elif sender != old_sender:
+            state["mail_auth_code_saved"] = False
+        _cli_save_mail_state(path, original, state, sender, new_code, old_code)
+    print(t("邮件设置已保存。请打开 AI Limit 继续监控。",
+            "郵件設定已儲存。請開啟 AI Limit 繼續監控。",
+            "Mail settings saved. Open AI Limit to resume monitoring."))
+    return 0
+
+
+def _cli_mail(args):
+    if not IS_MACOS:
+        return _cli_error(t("邮件命令需要 macOS。", "郵件指令需要 macOS。",
+                            "Mail commands require macOS."))
+    try:
+        path = _cli_mail_state_path()
+        if args.action == "configure":
+            return _cli_configure_mail(path, args)
+        state = _cli_read_mail_state(path)
+        sender = state.get("mail_from", "")
+        recipient = state.get("mail_to") or sender
+        if args.action == "show":
+            keys = ("mail_from", "mail_to", "mail_auth_code_saved", *_CLI_MAIL_SWITCHES.values())
+            display = {key: state.get(key, "" if key in ("mail_from", "mail_to") else False)
+                       for key in keys}
+            display.update({f"mail_notify_{service}_components": _cli_mail_components(state, service)
+                            for service in _CLI_MAIL_COMPONENTS})
+            print(json.dumps(display, ensure_ascii=False, indent=2))
+            return 0
+        provider = _cli_mail_provider(sender)
+        if not _cli_mail_address(recipient):
+            raise _CliMailError(t("邮箱地址无效。", "郵箱地址無效。", "Invalid email address."))
+        code = _cli_mail_auth_code(sender)
+        if not code:
+            raise _CliMailError(t("缺少授权码", "缺少授權碼", "Auth code required"))
+        language = state.get("lang", "auto")
+        send_test_mail(provider, sender, code, recipient, lang=LANG if language == "auto"
+                       else _i18n.classify_lang_tag(language))
+        print(t("测试邮件已发送。", "測試郵件已傳送。", "Test email sent."))
+        return 0
+    except (EOFError, KeyboardInterrupt):
+        return 130
+    except _CliMailError as exc:
+        return _cli_error(str(exc))
+    except Exception as exc:
+        # SMTP/Keychain errors may contain addresses, credentials, or server responses.
+        return _cli_error(t("配置失败", "配置失敗", "Configuration failed") + f" ({type(exc).__name__})")
+
+
 def main():
     parser = argparse.ArgumentParser(
         description=t("查看 Claude / CodeX 本周消耗", "查看 Claude / CodeX 本週消耗",
@@ -1770,12 +3126,48 @@ def main():
     parser.add_argument("--history", action="store_true",
                         help=t("展示菜单栏最近 2 小时额度采样", "展示選單列最近 2 小時額度記錄",
                                "show menubar quota samples from the last 2 hours"))
+    parser.add_argument("--claude-account", metavar="ID")
+    parser.add_argument("--codex-account", metavar="BROWSER")
+    commands = parser.add_subparsers(dest="command")
+    accounts = commands.add_parser(
+        "accounts", help=t("检测已登录的账号", "偵測已登入的帳號", "Scan signed-in accounts"))
+    accounts.add_argument("service", choices=("claude", "codex"))
+    models = commands.add_parser(
+        "models", help=t("模型价格对比", "模型價格對比", "Model pricing"))
+    models.add_argument("query", nargs="?", default="")
+    models.add_argument("--vendor", choices=("anthropic", "openai"))
+    models.add_argument("--all-models", action="store_true")
+    mail = commands.add_parser(
+        "mail", help=t("邮件通知", "郵件通知", "Mail Notification"))
+    mail_actions = mail.add_subparsers(dest="action", required=True)
+    mail_actions.add_parser("show")
+    configure = mail_actions.add_parser("configure")
+    configure.add_argument("--from", dest="sender", metavar="EMAIL")
+    configure.add_argument("--to", dest="recipient", metavar="EMAIL")
+    configure.add_argument("--set-auth-code", action="store_true")
+    for option in _CLI_MAIL_SWITCHES:
+        configure.add_argument("--" + option.replace("_", "-"), choices=("on", "off"))
+    for service, components in _CLI_MAIL_COMPONENTS.items():
+        configure.add_argument(f"--{service}-components", nargs="*", choices=tuple(components))
+    mail_actions.add_parser(
+        "test", help=t("发送测试邮件", "傳送測試郵件", "Send Test Email"))
     args = parser.parse_args()
 
+    if args.command == "mail" and args.action == "configure":
+        if not (args.sender is not None or args.recipient is not None or args.set_auth_code
+                or any(getattr(args, f"{service}_components") is not None
+                       for service in _CLI_MAIL_COMPONENTS)
+                or any(getattr(args, option) is not None for option in _CLI_MAIL_SWITCHES)):
+            configure.print_help(sys.stderr)
+            return 2
+    if args.command:
+        return {"accounts": _cli_accounts, "models": _cli_models, "mail": _cli_mail}[args.command](args)
     if args.history:
         render_menubar_history()
         return
 
+    set_account_preference("claude", args.claude_account or "")
+    set_account_preference("codex", args.codex_account or "")
     now_utc = datetime.datetime.now(datetime.timezone.utc)
 
     if args.all:
@@ -1786,15 +3178,7 @@ def main():
         days_count = args.days
 
     now_local = datetime.datetime.now(TZ_LOCAL)
-    _wd_zh_hans = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
-    _wd_zh_hant = ["週一", "週二", "週三", "週四", "週五", "週六", "週日"]
-    _wd_en = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-    if LANG == "en":
-        wd_now = _wd_en[now_local.weekday()]
-    elif LANG == "zh-Hant":
-        wd_now = _wd_zh_hant[now_local.weekday()]
-    else:
-        wd_now = _wd_zh_hans[now_local.weekday()]
+    wd_now = _i18n.weekday(LANG, now_local.weekday())
     print(f"\n{_DIM}{t('查询时间', '查詢時間', 'Queried at')}: {wd_now} {now_local.strftime('%m-%d %H:%M')} {fmt_timezone(now_local)}{_RST}")
 
     claude_totals = collect_claude(since)
@@ -1805,10 +3189,15 @@ def main():
     except ClaudeWebError as e:
         web_error = str(e)
 
-    render_claude(claude_totals, since, days_count, web_data=web_data, web_error=web_error, detail=args.detail)
-    render_codex(since)
+    render_claude(claude_totals, since, days_count, web_data=web_data, web_error=web_error,
+                  detail=args.detail, show_without_logs=bool(args.claude_account))
+    codex_available = render_codex(since)
     render_summary()
+    if args.claude_account and not web_data:
+        return 1
+    if args.codex_account and not codex_available:
+        return 1
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

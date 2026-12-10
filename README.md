@@ -33,11 +33,19 @@ The app is signed with a Developer ID and notarized by Apple, so it should open 
 
 **Features**
 
-- Chinese / English UI toggle
+- 15 interface languages
 - 5-hour / 7-day quota window toggle
 - Claude and Codex shown simultaneously, each independently configurable
 - Manual refresh
 - Click to expand details (plan, usage, reset time)
+
+**Privacy and optional features**
+
+- **AI Direct Connection Protection** is included and off by default. Open **More → AI Direct Connection Protection** to install the component with macOS administrator approval. Every service group starts unchecked. Choose the groups you want to protect and click **Apply**. The app removes the firewall rules it loaded when you quit.
+- **Mail notifications** use an app password issued by your email provider. For Gmail, enable 2-Step Verification and create an app password in your Google Account. Enter it under **Mail Notification**, then use **Send Test Email**. AI Limit stores the app password in macOS Keychain. macOS may ask for permission to access Keychain when the app starts or when you save or test these settings. [Google's app password instructions](https://support.google.com/accounts/answer/185833?hl=en)
+- **Model pricing** fetches a public price list from **models.waitsugar.com** when the app starts and about once an hour while it runs. A failed fetch is retried after about 10 minutes. The price request carries no browser cookies, quota history, or mail credentials.
+
+The macOS source also provides `ai-limit accounts claude`, `ai-limit accounts codex`, `ai-limit models`, and `ai-limit mail`. Run any command with `--help` for its options. On macOS, `mail configure` uses the menu bar app's settings and requires quitting the app while writing them.
 
 **Build from source**
 
@@ -72,7 +80,7 @@ The icons redraw immediately when Windows switches between light and dark modes,
 
 **Install**
 
-Download `ai-limit-windows-<version>-setup.exe` from the latest [GitHub Release](https://github.com/zhuchenxi113/ai-limit/releases/latest) or [Gitee Release](https://gitee.com/zhuchenxi113/ai-limit/releases). The installer uses a visible, per-user setup wizard and does not require administrator access.
+The current Windows installer and standalone CLI are in [v0.3.27 on GitHub](https://github.com/zhuchenxi113/ai-limit/releases/tag/v0.3.27) and [Gitee](https://gitee.com/zhuchenxi113/ai-limit/releases/tag/v0.3.27). The installer uses a visible, per-user setup wizard and does not require administrator access.
 
 > The current Windows build does not have an Authenticode certificate. Windows may show **Unknown publisher** or a SmartScreen warning. This is expected for the unsigned release; do not continue if the filename or download source is unexpected.
 
@@ -183,11 +191,12 @@ ai-limit --all        # Full history
 ai-limit --detail     # Show per-model token breakdown
 ```
 
-Output language is auto-detected from the system locale (Chinese on zh systems, English elsewhere). Override with `AI_LIMIT_LANG`:
+The CLI detects the system language and supports 15 languages. Override with `AI_LIMIT_LANG`:
 
 ```bash
 AI_LIMIT_LANG=en ai-limit   # force English
 AI_LIMIT_LANG=zh ai-limit   # force Chinese
+AI_LIMIT_LANG=ja ai-limit   # force Japanese
 ```
 
 ---

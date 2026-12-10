@@ -42,11 +42,19 @@ App 已用 Developer ID 签名并通过 Apple 公证，正常情况下双击即�
 
 **功能**
 
-- 中英文切换
+- 支持 15 种界面语言
 - 5小时 / 7天 窗口切换
 - Claude 和 CodeX 额度同时显示，可单独切换
 - 手动刷新
 - 点击展开详细数据（套餐、用量、重置时间）
+
+**隐私与可选功能**
+
+- **AI 直连防护**随包提供，默认关闭。打开「更多 → AI 直连防护」并通过 macOS 管理员授权后即可安装组件。安装后所有服务组都未勾选，选中需要防护的组并点「应用」才会开始拦截。退出 App 时会清理它加载的拦截规则。
+- **邮件通知**使用邮箱服务商签发的应用专用密码。以 Gmail 为例，先开启两步验证，再在 Google 账号中生成应用专用密码，填入「邮件通知」后点「发送测试邮件」。授权码保存在 macOS 钥匙串，App 启动、保存设置或试发时，系统可能弹出钥匙串访问授权提示。 [Google 应用专用密码说明](https://support.google.com/accounts/answer/185833?hl=zh-Hans)
+- **模型价格对比**在 App 启动时从 **models.waitsugar.com** 请求公开价格表，运行期间约每小时更新一次，失败后约 10 分钟重试。这个请求不会发送浏览器 Cookie、额度历史或邮件凭据。
+
+macOS 源码同时提供 `ai-limit accounts claude`、`ai-limit accounts codex`、`ai-limit models` 和 `ai-limit mail`。各命令的参数可用 `--help` 查看。`mail configure` 沿用菜单栏设置，修改时需要先退出 App。
 
 **从源码构建**
 
@@ -81,7 +89,7 @@ Windows 切换深色/浅色模式后，图标会立即按新任务栏主题重�
 
 **安装**
 
-从最新的 [GitHub Release](https://github.com/zhuchenxi113/ai-limit/releases/latest) 或 [Gitee Release](https://gitee.com/zhuchenxi113/ai-limit/releases) 下载 `ai-limit-windows-<版本>-setup.exe`。安装程序使用当前用户范围的可见安装向导，不需要管理员权限。
+Windows 安装包和独立命令行继续从 [GitHub v0.3.27](https://github.com/zhuchenxi113/ai-limit/releases/tag/v0.3.27) 或 [Gitee v0.3.27](https://gitee.com/zhuchenxi113/ai-limit/releases/tag/v0.3.27) 下载。安装程序使用当前用户范围的可见安装向导，不需要管理员权限。
 
 > 当前 Windows 版本尚无 Authenticode 代码签名证书，Windows 可能显示“未知发布者”或 SmartScreen 警告。未签名版本出现该提示属于预期现象；如果文件名或下载来源不符合预期，请勿继续安装。
 
@@ -192,11 +200,12 @@ ai-limit --all        # 全部历史
 ai-limit --detail     # 展示每个模型的详细 token 统计
 ```
 
-输出语言自动识别系统 locale（中文系统输出中文，其他系统输出英文）。可用 `AI_LIMIT_LANG` 环境变量手动指定：
+命令行自动识别系统语言，支持 15 种语言。可用 `AI_LIMIT_LANG` 环境变量手动指定：
 
 ```bash
 AI_LIMIT_LANG=en ai-limit   # 强制英文
 AI_LIMIT_LANG=zh ai-limit   # 强制中文
+AI_LIMIT_LANG=ja ai-limit   # 强制日语
 ```
 
 ---

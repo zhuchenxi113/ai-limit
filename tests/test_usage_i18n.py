@@ -4,7 +4,7 @@ from unittest.mock import patch
 import usage
 
 
-# ── 语言标签分类（简体 / 繁体 / 英文三态） ──────────────────────────────────
+# ── 语言标签分类 ─────────────────────────────────────────────────────────
 
 def test_classify_explicit_script_subtag():
     assert usage._classify_lang_tag("zh-Hant-TW") == "zh-Hant"
@@ -31,9 +31,10 @@ def test_classify_unknown_region_defaults_to_simplified():
     assert usage._classify_lang_tag("zh") == "zh-Hans"
 
 
-def test_classify_non_chinese_is_english():
+def test_classify_supported_languages_and_english_fallback():
     assert usage._classify_lang_tag("en-US") == "en"
-    assert usage._classify_lang_tag("ja-JP") == "en"
+    assert usage._classify_lang_tag("ja-JP") == "ja"
+    assert usage._classify_lang_tag("sv-SE") == "en"
 
 
 # ── _detect_lang() 优先级：env var > Windows API > POSIX locale ────────────

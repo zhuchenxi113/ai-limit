@@ -28,6 +28,8 @@ a = Analysis(
         "Cryptodome.Cipher.AES",
         "Cryptodome.Protocol.KDF",
         "usage",
+        *[f"ai_limit_i18n.locales.{locale.stem}"
+          for locale in sorted((_REPO / "ai_limit_i18n/locales").glob("[a-z][a-z].py"))],
         "state",
         "lang_win",
         "icon_render",

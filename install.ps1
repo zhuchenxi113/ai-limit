@@ -35,9 +35,9 @@ function Write-Die($msg) {
     exit 1
 }
 
-# ── 查询最新 Release ─────────────────────────────────────────────────────────
-Write-Info "查询最新版本…"
-$ApiUrl = "https://api.github.com/repos/$Repo/releases/latest"
+# Windows stays on v0.3.27 while newer releases only contain macOS assets.
+Write-Info "查询 Windows 命令行版本…"
+$ApiUrl = "https://api.github.com/repos/$Repo/releases/tags/v0.3.27"
 
 try {
     $Release = Invoke-RestMethod -Uri $ApiUrl -UseBasicParsing
@@ -53,7 +53,7 @@ if (-not $Asset) {
     Write-Die "Release $Version 中未找到 $ReleaseAssetName（该版本可能还没发布独立 CLI 资产，见开源仓 README）"
 }
 
-Write-Ok "最新版本：$Version"
+Write-Ok "Windows 命令行版本：$Version"
 
 # ── 下载 ──────────────────────────────────────────────────────────────────────
 if (-not (Test-Path $InstallDir)) {
