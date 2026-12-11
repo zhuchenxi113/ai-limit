@@ -51,10 +51,38 @@ App 已用 Developer ID 签名并通过 Apple 公证，正常情况下双击即�
 **隐私与可选功能**
 
 - **AI 直连防护**随包提供，默认关闭。打开「更多 → AI 直连防护」并通过 macOS 管理员授权后即可安装组件。安装后所有服务组都未勾选，选中需要防护的组并点「应用」才会开始拦截。退出 App 时会清理它加载的拦截规则。
-- **邮件通知**使用邮箱服务商签发的应用专用密码。以 Gmail 为例，先开启两步验证，再在 Google 账号中生成应用专用密码，填入「邮件通知」后点「发送测试邮件」。授权码保存在 macOS 钥匙串，App 启动、保存设置或试发时，系统可能弹出钥匙串访问授权提示。 [Google 应用专用密码说明](https://support.google.com/accounts/answer/185833?hl=zh-Hans)
+- **邮件通知**支持服务状态和额度提前刷新提醒。首次使用请按[邮件通知设置教程](#设置邮件通知)配置发件邮箱。
 - **模型价格对比**在 App 启动时从 **models.waitsugar.com** 请求公开价格表，运行期间约每小时更新一次，失败后约 10 分钟重试。这个请求不会发送浏览器 Cookie、额度历史或邮件凭据。
 
 macOS 源码同时提供 `ai-limit accounts claude`、`ai-limit accounts codex`、`ai-limit models` 和 `ai-limit mail`。各命令的参数可用 `--help` 查看。`mail configure` 沿用菜单栏设置，修改时需要先退出 App。
+
+### 设置邮件通知
+
+AI Limit 通过 SMTP（简单邮件传输协议）发送通知，通过 IMAP（互联网邮件访问协议）检查发件邮箱的「已发送」文件夹，避免多台设备重复发送同一事件。SMTP 必须可用，建议同时启用 IMAP。如果 IMAP 查询失败，App 仍会尝试发信，但可能出现重复提醒。这些服务都在**发件邮箱**侧设置，收件邮箱照常收信即可。
+
+#### QQ 邮箱（@qq.com）
+
+1. 在电脑浏览器登录 [QQ 邮箱网页版](https://mail.qq.com/)。打开「设置 → 常规 → 第三方服务」。如果页面有「帐户」标签，也可在该标签下找邮件客户端服务。
+2. 找到「IMAP/SMTP 服务」并开启。按页面提示完成安全验证，例如用绑定的手机发送验证短信。
+3. 复制页面生成的授权码。如果服务已经开启，在同一设置页选择「生成授权码」，部分界面要先点「管理服务」。可对照 [QQ 邮箱授权码图文步骤](https://consumer.huawei.com/cn/support/content/zh-cn16108643/)。
+
+#### 网易 163 邮箱（@163.com）
+
+1. 在电脑浏览器登录 [网易 163 邮箱网页版](https://mail.163.com/)，打开「设置 → POP3/SMTP/IMAP」。
+2. 找到「IMAP/SMTP 服务」并开启，按页面提示完成手机验证。
+3. 复制页面生成的授权码。如果服务已经开启，在同一页面点「新增授权密码」，完成验证后复制新授权码。可对照 [163 邮箱授权码图文步骤](https://consumer.huawei.com/cn/support/content/zh-cn15872099/)。
+
+#### 个人 Gmail（@gmail.com）
+
+1. 打开 [Google 账号安全设置](https://myaccount.google.com/security)，开启「两步验证」。
+2. 打开 [应用专用密码](https://myaccount.google.com/apppasswords)，输入应用名称「AI Limit」并创建，复制 Google 生成的 16 位应用专用密码。若入口缺失，核对账号是否由单位管理或启用了高级保护等限制。详见 [Google 应用专用密码帮助](https://support.google.com/accounts/answer/185833?hl=zh-Hans)。
+3. 个人 Gmail 的 IMAP 始终启用，SMTP 也无需另外开启。AI Limit 会用应用专用密码连接。详见 [Gmail 的 IMAP 设置](https://support.google.com/mail/answer/7126229?hl=zh-Hans)和 [Gmail 的 SMTP 服务](https://developers.google.com/workspace/gmail/imap/imap-smtp)。
+
+#### 在 AI Limit 中填写并试发
+
+1. 打开 **AI Limit 菜单栏 → Claude Code 或 Codex 子菜单 → 邮件通知…**，填写完整的发件邮箱地址和刚生成的授权码。AI Limit 会自动选择服务器和端口。授权码用于 App 登录邮箱，请将它填在「授权码」栏。
+2. 在「收件邮箱」填写你想接收通知的地址，留空会发给发件邮箱自己。点击「发送测试邮件」，到收件箱确认，必要时也查看垃圾邮件。
+3. 勾选你想收到的提醒，例如「7天额度提前刷新提醒」，然后点击「保存」。Claude Code 和 Codex 的提醒开关可以分别设置。授权码保存在 macOS 钥匙串，系统可能会弹出访问授权提示。
 
 **从源码构建**
 
