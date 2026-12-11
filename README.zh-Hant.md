@@ -51,10 +51,38 @@ App 已用 Developer ID 簽署並通過 Apple 公證，正常情況下按兩下�
 **私隱與選用功能**
 
 - **AI 直連防護**隨程式提供，預設關閉。開啟「更多 → AI 直連防護」並取得 macOS 管理員授權後即可安裝元件。安裝後所有服務群組均未選取，選取所需的群組並按「套用」才會開始攔截。結束 App 時會清除它載入的防火牆規則。
-- **郵件通知**使用郵箱服務供應商簽發的應用程式密碼。以 Gmail 為例，先開啟兩步驗證，再到 Google 帳戶產生應用程式密碼，填入「郵件通知」後按「傳送測試郵件」。授權碼儲存在 macOS 鑰匙圈，App 啟動、儲存設定或傳送測試郵件時，系統可能會要求授權取用鑰匙圈。 [Google 應用程式密碼說明](https://support.google.com/accounts/answer/185833?hl=zh-Hant)
+- **郵件通知**支援服務狀態及額度提前刷新提示。首次使用請參考[郵件通知設定教學](#設定郵件通知)，設定發件郵箱。
 - **模型價格對比**在 App 啟動時向 **models.waitsugar.com** 讀取公開價格表，運作期間約每小時更新一次，失敗後約 10 分鐘重試。這項請求不會傳送瀏覽器 Cookie、用量記錄或郵件憑證。
 
 macOS 原始碼也提供 `ai-limit accounts claude`、`ai-limit accounts codex`、`ai-limit models` 及 `ai-limit mail`。各指令的選項可透過 `--help` 查看。`mail configure` 沿用選單列設定，修改前須先結束 App。
+
+### 設定郵件通知
+
+AI Limit 透過 SMTP（簡單郵件傳輸協定）傳送通知，並透過 IMAP（互聯網郵件存取協定）查看發件郵箱的「已傳送」資料夾，避免多部裝置重複傳送同一事件的通知。SMTP 必須可用，建議同時開啟 IMAP。如果 IMAP 查詢失敗，App 仍會嘗試傳送，但可能出現重複通知。這些服務都在**發件郵箱**設定，收件郵箱照常收信即可。
+
+#### QQ 郵箱（@qq.com）
+
+1. 用電腦瀏覽器登入 [QQ 郵箱網頁版](https://mail.qq.com/)，開啟「设置 → 常规 → 第三方服务」。如果畫面有「帐户」分頁，也可在該處尋找郵件用戶端服務。
+2. 找到「IMAP/SMTP 服务」並開啟，按畫面提示完成保安驗證，例如使用已綁定的手機傳送驗證短訊。
+3. 複製畫面產生的授權碼。如果服務已開啟，可在同一設定頁選擇「生成授权码」，部分介面要先按「管理服务」。可參考 [QQ 郵箱授權碼圖文步驟](https://consumer.huawei.com/cn/support/content/zh-cn16108643/)。
+
+#### 網易 163 郵箱（@163.com）
+
+1. 用電腦瀏覽器登入 [網易 163 郵箱網頁版](https://mail.163.com/)，開啟「设置 → POP3/SMTP/IMAP」。
+2. 找到「IMAP/SMTP 服务」並開啟，按畫面提示完成手機驗證。
+3. 複製畫面產生的授權碼。如果服務已開啟，可在同一頁按「新增授权密码」，驗證後複製新授權碼。可參考 [163 郵箱授權碼圖文步驟](https://consumer.huawei.com/cn/support/content/zh-cn15872099/)。
+
+#### 個人 Gmail（@gmail.com）
+
+1. 開啟 [Google 帳戶安全設定](https://myaccount.google.com/security)，啟用「兩步驗證」。
+2. 前往 [應用程式密碼](https://myaccount.google.com/apppasswords)，以「AI Limit」為名稱新增，並複製 Google 產生的 16 位應用程式密碼。如果找不到此選項，請檢查帳戶是否由機構管理，或是否已啟用進階保護等限制。詳見 [Google 應用程式密碼說明](https://support.google.com/accounts/answer/185833?hl=zh-Hant)。
+3. 個人 Gmail 的 IMAP 一直開啟，SMTP 也毋須另行開啟。AI Limit 會使用應用程式密碼連線。詳見 [Gmail 的 IMAP 設定](https://support.google.com/mail/answer/7126229?hl=zh-Hant)及 [Gmail 的 SMTP 說明](https://developers.google.com/workspace/gmail/imap/imap-smtp)。
+
+#### 在 AI Limit 填寫資料並傳送測試郵件
+
+1. 開啟 **AI Limit 選單列 → Claude Code 或 Codex 子選單 → 郵件通知…**，輸入完整的發件郵箱地址，再把剛產生的授權碼或應用程式密碼貼到「授權碼」欄。AI Limit 會自動選擇伺服器及連接埠。
+2. 在「收件郵箱」填寫要接收通知的地址，留空會寄給發件郵箱自己。按「傳送測試郵件」，查看收件匣，必要時也查看垃圾郵件資料夾。
+3. 選取想接收的通知，例如「7天額度提前刷新提醒」，然後按「儲存」。Claude Code 和 Codex 的通知可以各自開關。授權碼儲存在 macOS 鑰匙圈，系統可能會要求授權存取。
 
 **從原始碼建置**
 

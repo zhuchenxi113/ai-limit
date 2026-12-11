@@ -42,10 +42,38 @@ The app is signed with a Developer ID and notarized by Apple, so it should open 
 **Privacy and optional features**
 
 - **AI Direct Connection Protection** is included and off by default. Open **More → AI Direct Connection Protection** to install the component with macOS administrator approval. Every service group starts unchecked. Choose the groups you want to protect and click **Apply**. The app removes the firewall rules it loaded when you quit.
-- **Mail notifications** use an app password issued by your email provider. For Gmail, enable 2-Step Verification and create an app password in your Google Account. Enter it under **Mail Notification**, then use **Send Test Email**. AI Limit stores the app password in macOS Keychain. macOS may ask for permission to access Keychain when the app starts or when you save or test these settings. [Google's app password instructions](https://support.google.com/accounts/answer/185833?hl=en)
+- **Mail notifications** cover service status and early quota resets. Follow the [email setup guide](#set-up-email-notifications) to configure the sender's mailbox.
 - **Model pricing** fetches a public price list from **models.waitsugar.com** when the app starts and about once an hour while it runs. A failed fetch is retried after about 10 minutes. The price request carries no browser cookies, quota history, or mail credentials.
 
 The macOS source also provides `ai-limit accounts claude`, `ai-limit accounts codex`, `ai-limit models`, and `ai-limit mail`. Run any command with `--help` for its options. On macOS, `mail configure` uses the menu bar app's settings and requires quitting the app while writing them.
+
+### Set up email notifications
+
+AI Limit sends notifications using SMTP (Simple Mail Transfer Protocol). It uses IMAP (Internet Message Access Protocol) to check the sender's Sent folder and avoid sending the same notification from multiple devices. SMTP must be available. Enabling IMAP as well helps prevent duplicates. If the IMAP check fails, the app still tries to send the notification. Set up these services on the **sender's mailbox**. The recipient can receive the messages as usual.
+
+#### QQ Mail (@qq.com)
+
+1. Sign in to [QQ Mail on the web](https://mail.qq.com/) on a computer. Open Settings → General → Third-party services (「设置 → 常规 → 第三方服务」). If your layout has an Account tab (「帐户」), look for mail client services there.
+2. Enable IMAP/SMTP (「IMAP/SMTP 服务」) and follow the verification prompts. QQ Mail may ask you to send a verification text from your linked phone.
+3. Copy the authorization code shown on the page. If the service is already enabled, choose Generate authorization code (「生成授权码」). Some layouts place it under Manage service (「管理服务」). See the [QQ Mail walkthrough with screenshots](https://consumer.huawei.com/cn/support/content/zh-cn16108643/) in Chinese.
+
+#### NetEase 163 Mail (@163.com)
+
+1. Sign in to [163 Mail on the web](https://mail.163.com/) on a computer. Open Settings → POP3/SMTP/IMAP (「设置 → POP3/SMTP/IMAP」).
+2. Enable IMAP/SMTP (「IMAP/SMTP 服务」) and follow the phone verification prompts.
+3. Copy the authorization code shown on the page. If the service is already enabled, choose Add authorization password (「新增授权密码」) on the same page, complete verification, and copy the new code. See the [163 Mail walkthrough with screenshots](https://consumer.huawei.com/cn/support/content/zh-cn15872099/) in Chinese.
+
+#### Personal Gmail (@gmail.com)
+
+1. Open your [Google Account security settings](https://myaccount.google.com/security) and turn on 2-Step Verification.
+2. Open [App passwords](https://myaccount.google.com/apppasswords), create an app password named **AI Limit**, and copy the 16-character password Google generates. If the option is missing, check whether your account is managed by an organization or uses Advanced Protection. See [Google's app password instructions](https://support.google.com/accounts/answer/185833?hl=en).
+3. IMAP is always available for personal Gmail, and SMTP requires no separate switch. AI Limit connects using the app password. See [Gmail's IMAP instructions](https://support.google.com/mail/answer/7126229?hl=en) and [SMTP documentation](https://developers.google.com/workspace/gmail/imap/imap-smtp).
+
+#### Enter your details and send a test email
+
+1. In the **AI Limit menu bar app**, open the Claude Code or Codex submenu and choose **Mail Notification…**. Enter your full sender email address and paste the generated authorization code or app password into **Auth code**. AI Limit chooses the server addresses and ports automatically.
+2. Enter the address that should receive notifications in **Recipient mailbox**. Leave it blank to send to the sender's own address. Click **Send Test Email** and check the recipient's inbox and spam folder.
+3. Enable the alerts you want, such as early resets of the seven-day quota, then click **Save**. Claude Code and Codex have separate notification switches. AI Limit stores the authorization code in macOS Keychain, and macOS may prompt for access.
 
 **Build from source**
 
