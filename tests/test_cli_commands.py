@@ -139,13 +139,15 @@ class CliCommandsTest(unittest.TestCase):
 
     def test_pgrep_error_is_not_treated_as_app_closed(self):
         result = subprocess.CompletedProcess([], 3, stdout=b"", stderr=b"process list unavailable")
-        with patch.object(usage.subprocess, "run", return_value=result):
+        with (patch.object(usage.os, "getuid", return_value=1000, create=True),
+              patch.object(usage.subprocess, "run", return_value=result)):
             with self.assertRaises(usage._CliMailError):
                 usage._cli_check_mail_writer()
 
     def test_mail_writer_checks_the_packaged_macos_executable(self):
         denied = subprocess.CompletedProcess([], 0, stdout=b"42\n", stderr=b"")
-        with patch.object(usage.subprocess, "run", return_value=denied) as pgrep:
+        with (patch.object(usage.os, "getuid", return_value=1000, create=True),
+              patch.object(usage.subprocess, "run", return_value=denied) as pgrep):
             with self.assertRaises(usage._CliMailError):
                 usage._cli_check_mail_writer()
         mode, pattern = pgrep.call_args.args[0][-2:]
