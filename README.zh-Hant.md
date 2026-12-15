@@ -98,6 +98,10 @@ bash make-dmg.sh
 
 ## Windows 工作列 App
 
+0.3.40 原始碼新增 Firefox 帳戶選擇、電郵通知及模型價格選單。請參考上方教學產生應用程式密碼，Windows 版會將它儲存在認證管理員。使用 `ai-limit mail configure` 修改設定前請先退出工作列程式。
+
+安裝程式附帶的直連防護預設關閉。在安裝目錄執行 `.\ai-guard.exe status` 可查看狀態。啟用會修改防火牆規則，可能同時封鎖共用網段的其他網站。鏡像模式會為正在執行的 WSL 發行版加入啟動命令，需要 Python 3 及 ip 工具，已有啟動命令時會拒絕覆寫。若已啟用，請在升級或解除安裝前以系統管理員身分執行 `.\ai-guard.exe disable`。
+
 Windows 版用兩個緊湊的工作列圖示分別顯示 Claude Code 和 CodeX 額度；點擊任一個圖示可開啟共用詳情面板。
 
 <table>

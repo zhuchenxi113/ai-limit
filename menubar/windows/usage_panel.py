@@ -19,14 +19,16 @@ from PySide6.QtWidgets import (
 
 from usage import __version__, CLAUDE_STATUS_PAGE_URL, CODEX_STATUS_PAGE_URL
 import fetchers
+import firefox_win
 from lang_win import tr
 
 
 CLAUDE_USAGE_URL = "https://claude.ai/settings/usage"
-CODEX_ANALYTICS_URL = "https://chatgpt.com/codex/cloud/settings/analytics"
+CODEX_USAGE_PAGE_URL = "https://chatgpt.com/settings/usage"
 _TAIL_HEIGHT = 7
 _TAIL_HALF_WIDTH = 6
 _PANEL_RADIUS = 8
+_PANEL_MIN_WIDTH = 344
 
 
 class _WinRect(ctypes.Structure):
@@ -232,7 +234,7 @@ class StatusLink(QWidget):
         row.addWidget(self.dot)
 
     def set_status(self, info: dict, lang: str) -> None:
-        self.prefix.setText(tr(lang, "状态：", "Status:"))
+        self.prefix.setText(tr(lang, "状态：", "狀態：", "Status:"))
         self.dot.setStyleSheet(f"color: {info['color']}; font-size: 9pt;")
         detail = info["text"]
         if info.get("component"):
@@ -283,8 +285,10 @@ class UsageRow(QWidget):
         box.addWidget(self.progress)
         self._palette = palette
 
-    def update_value(self, period: str, pct, reset: str, color: str) -> None:
+    def update_value(self, period: str, pct, reset: str, color: str,
+                     reset_tip: str | None = None) -> None:
         self.period.setText(period)
+        self.reset.setToolTip(reset_tip or "")
         self.value.setText("—" if pct is None else f"{pct}%")
         self.reset.setText(reset)
         self.progress.setVisible(pct is not None)
@@ -324,7 +328,8 @@ class ServiceSection(QFrame):
         for row in self.rows:
             box.addWidget(row)
 
-    def set_data(self, data, status_info, lang: str, is_claude: bool) -> None:
+    def set_data(self, data, status_info, lang: str, is_claude: bool,
+                 *, show_account_warning: bool = True) -> None:
         if status_info:
             self.status.set_status(status_info, lang)
             self.status.show()
@@ -333,7 +338,7 @@ class ServiceSection(QFrame):
         if data is None:
             self.error.setProperty("hasError", False)
             self.error.setProperty("isWarning", False)
-            self.error.setText(tr(lang, "正在获取真实数据…", "Fetching live data…"))
+            self.error.setText(tr(lang, "正在获取真实数据…", "正在獲取真實資料…", "Fetching live data…"))
             self.error.setVisible(True)
             self.plan.hide()
             for row in self.rows:
@@ -343,13 +348,15 @@ class ServiceSection(QFrame):
             return
 
         error = data.get("error")
-        self.error.setProperty("hasError", bool(error))
-        self.error.setProperty("isWarning", bool(error and data.get("transient")))
-        self.error.setVisible(bool(error))
+        visible_error = bool(error and not data.get("quota_unavailable")
+                             and (show_account_warning or not data.get("account_warning")))
+        self.error.setProperty("hasError", visible_error)
+        self.error.setProperty("isWarning", bool(visible_error and data.get("transient")))
+        self.error.setVisible(visible_error)
         for row in self.rows:
             row.setVisible(not error)
         if error:
-            self.error.setText(str(error))
+            self.error.setText(str(error) if visible_error else "")
             self.plan.hide()
             self.error.style().unpolish(self.error)
             self.error.style().polish(self.error)
@@ -358,7 +365,7 @@ class ServiceSection(QFrame):
         raw_plan = data.get("plan")
         plan = "" if not raw_plan or raw_plan == "?" else str(raw_plan).replace("_", " ").title()
         if data.get("source") == "snapshot":
-            source = tr(lang, "缓存", "Cached")
+            source = tr(lang, "缓存", "快取", "Cached")
             plan = f"{plan} · {source}" if plan else source
         self.plan.setText(plan)
         self.plan.setVisible(bool(plan))
@@ -366,14 +373,19 @@ class ServiceSection(QFrame):
             data.get("5h_label") or "5h", data.get("7d_label") or "7d"
         )
         reset_formatter = fetchers.fmt_reset_iso if is_claude else fetchers.fmt_reset_epoch
+        tip_formatter = fetchers.reset_7d_tip_iso if is_claude else fetchers.reset_7d_tip_epoch
         for row, label, key in zip(self.rows, labels, ("5h", "7d")):
             pct = data.get(f"{key}_left")
+            reset_tip = None
             if pct is None:
-                reset_text = tr(lang, "当前未提供", "Currently unavailable")
+                reset_text = tr(lang, "当前未提供", "目前尚未提供", "Currently unavailable")
             else:
                 reset = reset_formatter(data.get(f"{key}_reset"), lang)
-                reset_text = tr(lang, f"重置 {reset}", f"Reset {reset}")
-            row.update_value(label, pct, reset_text, self._color)
+                reset_text = tr(lang, "重置 {reset}", "重置 {reset}", "Reset {reset}", reset=reset)
+                if key == "7d":
+                    # 行内只放「周几 时间点」，日期和剩余时间放悬停提示（对齐 macOS）。
+                    reset_tip = tip_formatter(data.get(f"{key}_reset"), lang)
+            row.update_value(label, pct, reset_text, self._color, reset_tip)
 
 
 class UsagePanel(QWidget):
@@ -389,7 +401,7 @@ class UsagePanel(QWidget):
                             Qt.WindowType.WindowStaysOnTopHint |
                             Qt.WindowType.NoDropShadowWindowHint)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.setFixedWidth(344)
+        self.setFixedWidth(_PANEL_MIN_WIDTH)
 
         self._palette = {
             "surface": "#202020" if dark else "#f9f9f9",
@@ -439,15 +451,15 @@ class UsagePanel(QWidget):
         )
         self._layout.addWidget(self.codex)
 
-        links = QHBoxLayout()
-        links.setSpacing(7)
+        self._links = QHBoxLayout()
+        self._links.setSpacing(7)
         self.claude_link = LinkButton("", self._palette["fg"])
-        self.claude_link.clicked.connect(lambda: webbrowser.open(CLAUDE_USAGE_URL))
+        self.claude_link.clicked.connect(lambda: firefox_win.open_url(CLAUDE_USAGE_URL))
         self.codex_link = LinkButton("", self._palette["fg"])
-        self.codex_link.clicked.connect(lambda: webbrowser.open(CODEX_ANALYTICS_URL))
-        links.addWidget(self.claude_link)
-        links.addWidget(self.codex_link)
-        self._layout.addLayout(links)
+        self.codex_link.clicked.connect(lambda: firefox_win.open_url(CODEX_USAGE_PAGE_URL))
+        self._links.addWidget(self.claude_link)
+        self._links.addWidget(self.codex_link)
+        self._layout.addLayout(self._links)
 
         self.version = QLabel(f"v{__version__}")
         self.version.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -516,19 +528,22 @@ class UsagePanel(QWidget):
                  updated_at: datetime.datetime | None = None) -> None:
         self._set_language(lang)
         panel_services = self._tray._state.get("panel_services") or []
+        bar_services = self._tray._state.get("bar_services") or ("claude", "codex")
         self.claude.setVisible("claude" in panel_services)
         self.codex.setVisible("codex" in panel_services)
-        self.claude.set_data(claude, claude_status, lang, True)
-        self.codex.set_data(codex, codex_status, lang, False)
+        self.claude.set_data(claude, claude_status, lang, True, show_account_warning="claude" in bar_services)
+        self.codex.set_data(codex, codex_status, lang, False, show_account_warning="codex" in bar_services)
         if claude is None and codex is None:
-            self.updated.setText(tr(lang, "正在获取真实数据…", "Fetching live data…"))
+            self.updated.setText(tr(lang, "正在获取真实数据…", "正在獲取真實資料…", "Fetching live data…"))
         elif updated_at is None:
-            self.updated.setText(tr(lang, f"缓存数据 · 每 {refresh_minutes} 分钟",
-                                    f"Cached data · every {refresh_minutes} min"))
+            self.updated.setText(tr(lang, "缓存数据 · 每 {refresh_minutes} 分钟",
+                                    "快取資料 · 每 {refresh_minutes} 分鐘",
+                                    "Cached data · every {refresh_minutes} min", refresh_minutes=refresh_minutes))
         else:
             stamp = updated_at.strftime("%H:%M")
-            self.updated.setText(tr(lang, f"{stamp} 更新 · 每 {refresh_minutes} 分钟",
-                                    f"Updated {stamp} · every {refresh_minutes} min"))
+            self.updated.setText(tr(lang, "{stamp} 更新 · 每 {refresh_minutes} 分钟",
+                                    "{stamp} 更新 · 每 {refresh_minutes} 分鐘",
+                                    "Updated {stamp} · every {refresh_minutes} min", stamp=stamp, refresh_minutes=refresh_minutes))
         self.refresh_button.setEnabled(True)
         self.adjustSize()
         if self.isVisible() and self._anchor_point is not None:
@@ -536,15 +551,28 @@ class UsagePanel(QWidget):
 
     def set_refreshing(self, lang: str) -> None:
         self._set_language(lang)
-        self.updated.setText(tr(lang, "正在刷新…", "Refreshing…"))
+        self.updated.setText(tr(lang, "正在刷新…", "正在重新整理…", "Refreshing…"))
         self.refresh_button.setEnabled(False)
 
     def _set_language(self, lang: str) -> None:
         """Update every static panel label when the selected language changes."""
-        self.refresh_button.setToolTip(tr(lang, "立即刷新", "Refresh now"))
-        self.more_button.setToolTip(tr(lang, "更多设置", "More settings"))
-        self.claude_link.setText(tr(lang, "Claude 用量页", "Claude usage"))
-        self.codex_link.setText(tr(lang, "Codex 分析页", "Codex analytics"))
+        self.refresh_button.setToolTip(tr(lang, "立即刷新", "立即重新整理", "Refresh now"))
+        self.more_button.setToolTip(tr(lang, "更多设置", "更多設定", "More settings"))
+        self.claude_link.setText(tr(lang, "Claude 用量页", "Claude 用量頁", "Claude usage"))
+        self.codex_link.setText(tr(lang, "Codex 用量页", "Codex 用量頁", "Codex usage"))
+        for button in (self.claude_link, self.codex_link):
+            button.setMinimumWidth(button.sizeHint().width())
+        margins = self._layout.contentsMargins()
+        link_width = self.claude_link.minimumWidth() + self.codex_link.minimumWidth()
+        width = link_width + self._links.spacing() + margins.left() + margins.right()
+        self.setFixedWidth(max(_PANEL_MIN_WIDTH, width))
+        # 找不到 Firefox 时实际会退回系统默认浏览器，提示要与实际行为一致。
+        if firefox_win.find_firefox():
+            link_tip = tr(lang, "用 Firefox 打开", "用 Firefox 開啟", "Open in Firefox")
+        else:
+            link_tip = tr(lang, "用默认浏览器打开", "用預設瀏覽器開啟", "Open in default browser")
+        self.claude_link.setToolTip(link_tip)
+        self.codex_link.setToolTip(link_tip)
 
     def _request_refresh(self) -> None:
         self._tray.refresh_from_panel()

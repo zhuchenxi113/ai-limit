@@ -7,6 +7,14 @@ NAME = 'ไทย'
 WEEKDAYS = ('จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.', 'อา.')  # 周一..周日
 
 STRINGS: dict[str, str] = {
+    "Codex usage": "การใช้งาน Codex",
+    "Could not save the auth code to Windows Credential Manager: {err}": "บันทึกรหัสยืนยันลงใน Credential Manager ของ Windows ไม่ได้: {err}",
+    "Sending…": "กำลังส่ง…",
+    "The auth code is stored in Windows Credential Manager, never in the config file.": "รหัสยืนยันจะถูกเก็บไว้ใน Credential Manager ของ Windows และจะไม่ถูกเขียนลงในไฟล์การตั้งค่า",
+    "{service} components to monitor (select at least one)": "{service}: องค์ประกอบที่ต้องการติดตาม (เลือกอย่างน้อยหนึ่งรายการ)",
+    "No saved auth code could be read; please enter it again.": "อ่านรหัสยืนยันที่บันทึกไว้ไม่ได้ โปรดกรอกอีกครั้ง",
+    "Open in Firefox": "เปิดด้วย Firefox",
+    "Open in default browser": "เปิดด้วยเบราว์เซอร์เริ่มต้น",
     # 命令行子命令
     "No signed-in accounts found.": "ไม่พบบัญชีที่ลงชื่อเข้าใช้",
     "Latest model prices unavailable.": "ไม่สามารถดึงราคาโมเดลล่าสุดได้",

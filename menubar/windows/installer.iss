@@ -7,7 +7,16 @@
 ; "是不是同一个应用的升级安装"，改了会导致老版本卸载残留、新版本被当成
 ; 全新应用重复安装。
 
-#define AppVersion "0.3.39"
+#define AppVersion "0.3.40"
+#ifndef TrayBuildDir
+  #define TrayBuildDir "dist\ai-limit-tray"
+#endif
+
+#define NetRoot GetEnv("WINDIR") + "\Microsoft.NET\"
+#define Automation NetRoot + "assembly\GAC_MSIL\System.Management.Automation\v4.0_3.0.0.0__31bf3856ad364e35\System.Management.Automation.dll"
+#if Exec(NetRoot + "Framework64\v4.0.30319\csc.exe", '/nologo /platform:x64 /out:dist\ai-guard.exe /resource:ai-guard.ps1,Guard /reference:"' + Automation + '" Guard.cs', SourcePath, 1) != 0
+  #error Failed to build ai-guard.exe
+#endif
 
 [Setup]
 AppId={{FE4A5B6A-1833-45D6-80E5-0FADAC018795}
@@ -57,13 +66,18 @@ chinesesimplified.PreviousUninstallFailed=无法迁移安装位置：旧版卸�
 english.PreviousUninstallFailed=Setup cannot move the installation because uninstalling the previous version failed (exit code %1). Close AI Limit, uninstall the previous version manually, then run Setup again.
 chinesesimplified.PreviousInstallStillPresent=无法迁移安装位置：旧目录中的程序仍在使用或未能删除。请关闭 AI Limit，必要时重启 Windows，再重新运行安装程序。
 english.PreviousInstallStillPresent=Setup cannot move the installation because program files in the old location are still in use or could not be removed. Close AI Limit, restart Windows if necessary, then run Setup again.
+chinesesimplified.GuardStillPresent=AI Limit 的 Windows 防护规则仍可能存在。请在管理员 PowerShell 中运行当前安装目录下的 .\ai-guard.exe disable，再重试。
+english.GuardStillPresent=AI Limit may still have Windows guard rules. Run .\ai-guard.exe disable from the current installation directory in elevated PowerShell, then retry.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: checkedonce
 Name: "autostart"; Description: "{cm:AutoStartProgram,AI Limit}"; GroupDescription: "{cm:AutoStartProgramGroupDescription}"; Flags: unchecked
 
 [Files]
-Source: "dist\ai-limit-tray\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
+Source: "{#TrayBuildDir}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
+Source: "dist\ai-guard.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "ai-guard-wsl.py"; DestDir: "{app}"; Flags: ignoreversion
+Source: "ai-guard-networks.json"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\AI Limit"; Filename: "{app}\ai-limit-tray.exe"
@@ -79,11 +93,19 @@ Filename: "{app}\ai-limit-tray.exe"; Description: "{cm:LaunchProgram,AI Limit}";
 [Code]
 const
   UninstallSubkey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{FE4A5B6A-1833-45D6-80E5-0FADAC018795}_is1';
+  GuardSubkey = 'SOFTWARE\AI Limit\Windows Guard';
 
 var
   PreviousInstallDir: String;
   PreviousUninstallExe: String;
   ConfirmedRelocationDir: String;
+
+function InitializeUninstall: Boolean;
+begin
+  Result := not RegKeyExists(HKLM64, GuardSubkey);
+  if not Result then
+    SuppressibleMsgBox(ExpandConstant('{cm:GuardStillPresent}'), mbError, MB_OK, IDOK);
+end;
 
 function NormalizedPath(Path: String): String;
 begin
@@ -138,6 +160,11 @@ var
   OldExecutable: String;
 begin
   Result := '';
+  if RegKeyExists(HKLM64, GuardSubkey) then
+  begin
+    Result := ExpandConstant('{cm:GuardStillPresent}');
+    exit;
+  end;
   if not IsRelocation then
     exit;
 

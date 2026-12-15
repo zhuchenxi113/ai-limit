@@ -7,6 +7,14 @@ NAME = '한국어'
 WEEKDAYS = ('월', '화', '수', '목', '금', '토', '일')  # 周一..周日
 
 STRINGS: dict[str, str] = {
+    "Codex usage": "Codex 사용량",
+    "Could not save the auth code to Windows Credential Manager: {err}": "인증 코드를 Windows 자격 증명 관리자에 저장하지 못했습니다: {err}",
+    "Sending…": "보내는 중…",
+    "The auth code is stored in Windows Credential Manager, never in the config file.": "인증 코드는 Windows 자격 증명 관리자에 저장되며 설정 파일에는 기록되지 않습니다.",
+    "{service} components to monitor (select at least one)": "{service} 알림 대상 구성 요소(하나 이상 선택)",
+    "No saved auth code could be read; please enter it again.": "저장된 인증 코드를 읽을 수 없습니다. 다시 입력하세요.",
+    "Open in Firefox": "Firefox로 열기",
+    "Open in default browser": "기본 브라우저로 열기",
     # 命令行子命令
     "No signed-in accounts found.": "로그인한 계정을 찾을 수 없습니다.",
     "Latest model prices unavailable.": "최신 모델 요금을 가져올 수 없습니다.",

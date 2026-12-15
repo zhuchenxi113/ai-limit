@@ -7,6 +7,14 @@ NAME = 'Tiếng Việt'
 WEEKDAYS = ('T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN')  # 周一..周日
 
 STRINGS: dict[str, str] = {
+    "Codex usage": "Mức dùng Codex",
+    "Could not save the auth code to Windows Credential Manager: {err}": "Không thể lưu mã xác thực vào Credential Manager của Windows: {err}",
+    "Sending…": "Đang gửi…",
+    "The auth code is stored in Windows Credential Manager, never in the config file.": "Mã xác thực được lưu trong Credential Manager của Windows, không bao giờ ghi vào tệp cấu hình.",
+    "{service} components to monitor (select at least one)": "{service}: các thành phần cần theo dõi (chọn ít nhất một)",
+    "No saved auth code could be read; please enter it again.": "Không đọc được mã xác thực đã lưu. Hãy nhập lại.",
+    "Open in Firefox": "Mở bằng Firefox",
+    "Open in default browser": "Mở bằng trình duyệt mặc định",
     # 命令行子命令
     "No signed-in accounts found.": "Không tìm thấy tài khoản đã đăng nhập.",
     "Latest model prices unavailable.": "Không lấy được giá mô hình mới nhất.",

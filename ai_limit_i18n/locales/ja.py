@@ -7,6 +7,14 @@ NAME = '日本語'
 WEEKDAYS = ('月', '火', '水', '木', '金', '土', '日')  # 周一..周日
 
 STRINGS: dict[str, str] = {
+    "Codex usage": "Codex 使用状況",
+    "Could not save the auth code to Windows Credential Manager: {err}": "認証コードを Windows の資格情報マネージャーに保存できませんでした：{err}",
+    "Sending…": "送信中…",
+    "The auth code is stored in Windows Credential Manager, never in the config file.": "認証コードは Windows の資格情報マネージャーに保存され、設定ファイルには書き込まれません。",
+    "{service} components to monitor (select at least one)": "{service} のメール通知対象コンポーネント（1 つ以上選択）",
+    "No saved auth code could be read; please enter it again.": "保存済みの認証コードを読み取れませんでした。もう一度入力してください。",
+    "Open in Firefox": "Firefox で開く",
+    "Open in default browser": "既定のブラウザで開く",
     # 命令行子命令
     "No signed-in accounts found.": "ログイン済みのアカウントが見つかりません。",
     "Latest model prices unavailable.": "最新のモデル料金を取得できません。",

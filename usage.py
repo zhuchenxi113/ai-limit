@@ -38,7 +38,7 @@ _MENUBAR_HISTORY_PATH = pathlib.Path.home() / ".ai-limit-menubar-history.jsonl"
 _MAIL_DIAGNOSTICS_PATH = pathlib.Path.home() / ".ai-limit-mail-diagnostics.jsonl"
 TZ_LOCAL = datetime.datetime.now().astimezone().tzinfo
 TZ_ABBR  = datetime.datetime.now().astimezone().strftime('%Z')
-__version__ = "0.3.39"
+__version__ = "0.3.40"
 
 # ── 外观配置（可直接修改） ────────────────────────────────────────────────────
 WARN_THRESHOLD = 20    # 剩余低于此值（%）显示黄色
@@ -894,9 +894,10 @@ def scan_accounts(service: str) -> list:
 
 class ClaudeWebError(Exception):
     """kind: generic | cloudflare | auth | browser_session | timeout。"""
-    def __init__(self, message, kind="generic"):
+    def __init__(self, message, kind="generic", status=None):
         super().__init__(message)
         self.kind = kind
+        self.status = status
 
 
 def _claude_web_context(referer: str, browser: str = "auto", account: str | None = None) -> tuple[str, dict]:
@@ -1363,6 +1364,9 @@ def _mail_keyring():
         # 不能先 keyring.get_keyring() 判断：它自己就会触发插件扫描。set_keyring 幂等、开销可忽略。
         from keyring.backends.macOS import Keyring as _MacKeyring
         keyring.set_keyring(_MacKeyring())
+    elif IS_WINDOWS:
+        from keyring.backends.Windows import WinVaultKeyring
+        keyring.set_keyring(WinVaultKeyring())
     return keyring
 
 
@@ -1866,7 +1870,7 @@ def _claude_web_get(path: str, headers: dict, timeout: int) -> dict:
                 "claude.ai 登录态已失效，请在浏览器重新登录",
                 "claude.ai 登入狀態已失效，請在瀏覽器重新登入",
                 "claude.ai session expired, please re-login in your browser",
-            ), kind="auth")
+            ), kind="auth", status=e.code)
         raise ClaudeWebError(f"HTTP {e.code}: {raw[:300]}")
     except Exception as e:
         raise ClaudeWebError(str(e))
@@ -1878,13 +1882,14 @@ def _claude_web_get(path: str, headers: dict, timeout: int) -> dict:
 
 
 def live_claude_usage(timeout: int = CLAUDE_WEB_TIMEOUT_SEC,
-                      browser: str = "auto", account: str | None = None) -> dict:
+                      browser: str = "auto", account: str | None = None, *, cookies=None) -> dict:
     """
     通过浏览器 session cookie 调用 claude.ai/api/organizations/{org}/usage。
     返回形如 {"five_hour": {...}, "seven_day": {...}} 的 dict。
     """
-    org_id, headers = _claude_web_context(
-        "https://claude.ai/settings/usage", browser=browser, account=account)
+    referer = "https://claude.ai/settings/usage"
+    org_id, headers = (_claude_headers(cookies, referer) if cookies is not None else
+                       _claude_web_context(referer, browser=browser, account=account))
     return _claude_web_get(
         f"/api/organizations/{org_id}/usage",
         headers,
@@ -1893,12 +1898,13 @@ def live_claude_usage(timeout: int = CLAUDE_WEB_TIMEOUT_SEC,
 
 
 def live_claude_plan(timeout: int = CLAUDE_WEB_TIMEOUT_SEC,
-                     browser: str = "auto", account: str | None = None) -> str | None:
+                     browser: str = "auto", account: str | None = None, *, cookies=None) -> str | None:
     """
     读取 Claude 活跃组织能力，映射为用户可见套餐名；没有可靠字段时返回 None。
     """
-    org_id, headers = _claude_web_context(
-        "https://claude.ai/settings/billing", browser=browser, account=account)
+    referer = "https://claude.ai/settings/billing"
+    org_id, headers = (_claude_headers(cookies, referer) if cookies is not None else
+                       _claude_web_context(referer, browser=browser, account=account))
     data = _claude_web_get(
         f"/api/organizations/{org_id}",
         headers,
@@ -2286,7 +2292,7 @@ def _normalize_web_rate_limits(data: dict) -> dict:
     }
 
 
-def live_codex_web_usage(timeout: int = CLAUDE_WEB_TIMEOUT_SEC, browser: str = "auto", account: str | None = None):
+def live_codex_web_usage(timeout: int = CLAUDE_WEB_TIMEOUT_SEC, browser: str = "auto", account: str | None = None, *, cookies=None):
     """
     通过浏览器 cookie 读取 chatgpt.com 的 Codex usage 接口。
 
@@ -2297,7 +2303,8 @@ def live_codex_web_usage(timeout: int = CLAUDE_WEB_TIMEOUT_SEC, browser: str = "
     """
     import urllib.request
     import urllib.error
-    cookies = _load_chatgpt_cookies(browser=browser, account=account)
+    if cookies is None:
+        cookies = _load_chatgpt_cookies(browser=browser, account=account)
     cookie_header = "; ".join(f"{n}={v}" for n, v in cookies)
     token = _get_chatgpt_access_token(cookie_header, timeout)
     req = urllib.request.Request(
@@ -2973,6 +2980,8 @@ def _cli_mail_components(state, service):
         selection = state.get(f"{service}_status_components")
     if not isinstance(selection, list):
         return status_default_selection(service)
+    if IS_WINDOWS:
+        return normalize_status_selection(service, selection)
     return [key for key, name in _CLI_MAIL_COMPONENTS[service].items() if name in selection]
 
 
@@ -2995,11 +3004,13 @@ def _cli_save_mail_state(path, original, state, sender, new_code, old_code):
             json.dump(state, staged, ensure_ascii=False, indent=2)
             staged.write("\n")
             staged.close()
-            _cli_check_mail_writer()
+            if not IS_WINDOWS:
+                _cli_check_mail_writer()
             if new_code:
                 mail_set_auth_code(sender, new_code)
             try:
-                _cli_check_mail_writer()
+                if not IS_WINDOWS:
+                    _cli_check_mail_writer()
                 if _cli_read_mail_state(path) != original:
                     raise _CliMailError(t("邮件设置已变化，请重试。", "郵件設定已變更，請重試。",
                                           "Mail settings changed. Try again."))
@@ -3015,17 +3026,31 @@ def _cli_save_mail_state(path, original, state, sender, new_code, old_code):
 
 
 def _cli_configure_mail(path, args):
-    import fcntl
+    if not IS_WINDOWS:
+        _cli_check_mail_writer()
+        return _cli_edit_mail(path, args)
+    from menubar.windows.single_instance_win import acquire_single_instance, release_single_instance
+    handle = acquire_single_instance()
+    if not handle:
+        raise _CliMailError(t("请先退出 AI Limit，再修改邮件设置。",
+                              "請先結束 AI Limit，再修改郵件設定。",
+                              "Quit AI Limit before changing mail settings."))
+    try:
+        return _cli_edit_mail(path, args)
+    finally:
+        release_single_instance(handle)
+
+
+def _cli_edit_mail(path, args):
     import getpass
 
-    _cli_check_mail_writer()
     updates = {key: getattr(args, option) == "on" for option, key in _CLI_MAIL_SWITCHES.items()
                if getattr(args, option) is not None}
     for service, components in _CLI_MAIL_COMPONENTS.items():
         values = getattr(args, f"{service}_components")
         if values is not None:
             updates[f"mail_notify_{service}_components"] = [
-                name for key, name in components.items() if key in values]
+                key if IS_WINDOWS else name for key, name in components.items() if key in values]
     if args.sender is not None:
         updates["mail_from"] = args.sender.strip()
         _cli_mail_provider(updates["mail_from"])
@@ -3046,7 +3071,9 @@ def _cli_configure_mail(path, args):
         if not new_code:
             raise _CliMailError(t("缺少授权码", "缺少授權碼", "Auth code required"))
     with path.with_name(path.name + ".lock").open("a", encoding="utf-8") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not IS_WINDOWS:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
         original = _cli_read_mail_state(path)
         old_sender = original.get("mail_from", "")
         state = {**original, **updates}
@@ -3074,9 +3101,9 @@ def _cli_configure_mail(path, args):
 
 
 def _cli_mail(args):
-    if not IS_MACOS:
-        return _cli_error(t("邮件命令需要 macOS。", "郵件指令需要 macOS。",
-                            "Mail commands require macOS."))
+    if not (IS_MACOS or IS_WINDOWS):
+        return _cli_error(t("邮件命令需要 macOS 或 Windows。", "郵件指令需要 macOS 或 Windows。",
+                            "Mail commands require macOS or Windows."))
     try:
         path = _cli_mail_state_path()
         if args.action == "configure":

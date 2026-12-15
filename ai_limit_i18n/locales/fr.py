@@ -7,6 +7,14 @@ NAME = 'Français'
 WEEKDAYS = ('lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.', 'dim.')  # 周一..周日
 
 STRINGS: dict[str, str] = {
+    "Codex usage": "Utilisation Codex",
+    "Could not save the auth code to Windows Credential Manager: {err}": "Impossible d’enregistrer le code d’autorisation dans le Gestionnaire d’identification Windows : {err}",
+    "Sending…": "Envoi…",
+    "The auth code is stored in Windows Credential Manager, never in the config file.": "Le code d’autorisation est stocké dans le Gestionnaire d’identification Windows, jamais dans le fichier de configuration.",
+    "{service} components to monitor (select at least one)": "{service} : composants à surveiller (au moins un)",
+    "No saved auth code could be read; please enter it again.": "Impossible de lire le code d’autorisation enregistré. Saisissez-le à nouveau.",
+    "Open in Firefox": "Ouvrir dans Firefox",
+    "Open in default browser": "Ouvrir dans le navigateur par défaut",
     # 命令行子命令
     "No signed-in accounts found.": "Aucun compte avec une session ouverte.",
     "Latest model prices unavailable.": "Les derniers tarifs des modèles sont indisponibles.",

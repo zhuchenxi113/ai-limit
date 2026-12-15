@@ -23,6 +23,23 @@ def app_icon() -> QIcon:
     return QIcon(str(runtime_root / "icon" / "ai-limit.ico"))
 
 
+def dialog_palette() -> dict:
+    """Shared light/dark colours for the product-styled dialogs."""
+    dark = QApplication.palette().color(QPalette.ColorRole.Window).lightness() < 128
+    return {
+        "surface": "#202020" if dark else "#f9f9f9",
+        "fg": "#f5f5f5" if dark else "#1b1b1b",
+        "secondary": "#b5b5b5" if dark else "#5f5f5f",
+        "control": "#323232" if dark else "#ffffff",
+        "hover": "#3a3a3a" if dark else "#f0f0f0",
+        "border": "#4a4a4a" if dark else "#d5d5d5",
+        "accent": "#4f9cf9" if dark else "#0067c0",
+        "accent_hover": "#68a9fa" if dark else "#005a9e",
+        "success": "#65d391" if dark else "#168447",
+        "success_bg": "#193827" if dark else "#eaf6ee",
+    }
+
+
 class _AlertDialog(QDialog):
     def __init__(self, title: str, message: str, ok: str,
                  cancel: str | None = None, parent: QWidget | None = None,
@@ -33,19 +50,7 @@ class _AlertDialog(QDialog):
         self.setWindowModality(Qt.WindowModality.ApplicationModal)
         self.setFixedWidth(440)
 
-        dark = QApplication.palette().color(QPalette.ColorRole.Window).lightness() < 128
-        palette = {
-            "surface": "#202020" if dark else "#f9f9f9",
-            "fg": "#f5f5f5" if dark else "#1b1b1b",
-            "secondary": "#b5b5b5" if dark else "#5f5f5f",
-            "control": "#323232" if dark else "#ffffff",
-            "hover": "#3a3a3a" if dark else "#f0f0f0",
-            "border": "#4a4a4a" if dark else "#d5d5d5",
-            "accent": "#4f9cf9" if dark else "#0067c0",
-            "accent_hover": "#68a9fa" if dark else "#005a9e",
-            "success": "#65d391" if dark else "#168447",
-            "success_bg": "#193827" if dark else "#eaf6ee",
-        }
+        palette = dialog_palette()
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 22, 24, 18)

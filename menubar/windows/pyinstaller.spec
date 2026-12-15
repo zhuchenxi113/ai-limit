@@ -28,14 +28,23 @@ a = Analysis(
         "Cryptodome.Cipher.AES",
         "Cryptodome.Protocol.KDF",
         "usage",
-        *[f"ai_limit_i18n.locales.{locale.stem}"
-          for locale in sorted((_REPO / "ai_limit_i18n/locales").glob("[a-z][a-z].py"))],
+        # 可选语言在 ai_limit_i18n/locales/ 下动态 import，PyInstaller 静态分析看不到
+        *[f"ai_limit_i18n.locales.{p.stem}" for p in (_REPO / "ai_limit_i18n" / "locales").glob("*.py")],
         "state",
         "lang_win",
         "icon_render",
         "autostart_win",
         "dialogs",
         "fetchers",
+        "mail_notify",
+        "mail_dialog",
+        "models_entry",
+        "firefox_win",
+        # 邮件授权码存 Windows 凭据管理器：显式指定后端，冻结环境里 keyring 的
+        # entry_points 扫描不可靠；backends.Windows 依赖 win32ctypes。
+        "keyring.backends.Windows",
+        "win32ctypes.pywin32.win32cred",
+        "win32ctypes.pywin32.pywintypes",
     ],
     hookspath=[],
     hooksconfig={},

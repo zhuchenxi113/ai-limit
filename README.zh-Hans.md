@@ -98,6 +98,10 @@ bash make-dmg.sh
 
 ## Windows 托盘 App
 
+0.3.40 源码新增 Firefox 账号选择、邮件提醒和模型价格入口。请按上方邮件教程生成邮箱授权码，Windows 版将其存入凭据管理器。使用 `ai-limit mail configure` 修改设置前请先退出托盘程序。
+
+安装包附带的直连防护默认关闭。在安装目录运行 `.\ai-guard.exe status` 可查状态。启用会修改防火墙规则，可能同时阻断共用网段上的其他网站。镜像模式会为正在运行的 WSL 发行版添加启动命令，需要 Python 3 和 ip 工具，已有启动命令时拒绝覆盖。若已启用，请在升级或卸载前以管理员身份运行 `.\ai-guard.exe disable`。
+
 Windows 版用两个紧凑的任务栏托盘图标分别显示 Claude Code 和 CodeX 额度；点击任意一个图标可打开共用详情面板。
 
 <table>

@@ -1,7 +1,10 @@
 import importlib.util
 import os
 import pathlib
+import sqlite3
 import sys
+import tempfile
+import time
 import types
 import unittest
 from unittest import mock
@@ -10,7 +13,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 WINDOWS_DIR = ROOT / "menubar" / "windows"
 sys.path[:0] = [str(WINDOWS_DIR), str(ROOT)]
 
+import ai_limit_i18n
 import fetchers
+from menubar.windows import firefox_accounts
 import icon_render
 import usage
 
@@ -32,7 +37,7 @@ class ClaudeSourceTests(unittest.TestCase):
         with mock.patch.object(fetchers, "live_claude_usage",
                                return_value=USAGE_DATA) as get_usage, \
              mock.patch.object(fetchers, "live_claude_plan", return_value="Max") as get_plan:
-            result = fetchers.fetch_claude("zh")
+            result = fetchers.fetch_claude("zh-Hans")
         get_usage.assert_called_once_with(browser="firefox")
         get_plan.assert_called_once_with(browser="firefox")
         self.assertEqual((result["source"], result["5h_left"], result["7d_left"]),
@@ -43,12 +48,23 @@ class ClaudeSourceTests(unittest.TestCase):
         with mock.patch.object(fetchers, "live_claude_usage", side_effect=no_session):
             result = fetchers.fetch_claude("en")
         self.assertEqual(result["error"], "Sign in to claude.ai with Firefox")
+        self.assertTrue(result["account_warning"])
 
     def test_cloudflare_error_does_not_silently_hit_oauth(self):
         blocked = fetchers.ClaudeWebError("blocked", kind="cloudflare")
         with mock.patch.object(fetchers, "live_claude_usage", side_effect=blocked):
             result = fetchers.fetch_claude("en")
         self.assertIn("error", result)
+
+    def test_forbidden_quota_is_neutral_but_unauthenticated_session_still_warns(self):
+        for status, neutral in ((403, True), (401, False)):
+            with self.subTest(status=status), mock.patch.object(
+                fetchers, "live_claude_usage",
+                side_effect=usage.ClaudeWebError("denied", kind="auth", status=status),
+            ):
+                result = fetchers.fetch_claude("en")
+                self.assertEqual(bool(result.get("quota_unavailable")), neutral)
+                self.assertEqual(result.get("icon_warning", True), not neutral)
 
     def test_cookie_context_only_probes_firefox(self):
         cookie = lambda name, value: types.SimpleNamespace(name=name, value=value)
@@ -72,12 +88,36 @@ class ClaudeSourceTests(unittest.TestCase):
         tray = module.AiLimitTray.__new__(module.AiLimitTray)
         tray._app = app
         tray._state = module.state.load_state()
+        tray._models = module.models_entry.ModelsFeed()
+        tray._accounts = {}
+        tray._account_scans = set()
         tray._menu = module.QMenu()
         with mock.patch.object(module, "is_autostart_enabled", return_value=False):
             tray._build_menu()
         labels = [action.text() for action in tray._menu.actions()]
         self.assertNotIn("Claude 数据源", labels)
         self.assertNotIn("Claude Data Source", labels)
+
+    def test_tray_startup_respects_saved_single_icon(self):
+        module = load_tray_module("ai_limit_tray_startup_visibility_test")
+        for selection in ("claude", "codex"):
+            with self.subTest(selection=selection):
+                claude_icon, codex_icon = mock.Mock(), mock.Mock()
+                for icon in (claude_icon, codex_icon):
+                    icon.visible = False
+                    icon.setVisible.side_effect = lambda visible, icon=icon: setattr(icon, "visible", visible)
+                    icon.show.side_effect = lambda icon=icon: icon.setVisible(True)
+                with mock.patch.object(module.state, "load_state", return_value={"bar_services": [selection]}), \
+                     mock.patch.multiple(module, Win32TrayIcon=mock.Mock(side_effect=[claude_icon, codex_icon]),
+                                         QMenu=mock.Mock(), QTimer=mock.Mock(), UsagePanel=mock.Mock(),
+                                         MailNotifier=mock.Mock(), render_placeholder_pixmap=mock.Mock(),
+                                         icon_pixel_size=mock.Mock(), is_dark_taskbar=mock.Mock()), \
+                     mock.patch.multiple(module.AiLimitTray, _build_menu=mock.DEFAULT, _render=mock.DEFAULT,
+                                         _connect_color_scheme_change=mock.DEFAULT,
+                                         _kick_background_fetch=mock.DEFAULT, _check_update_failure_marker=mock.DEFAULT):
+                    module.AiLimitTray(mock.Mock())
+                self.assertEqual((claude_icon.visible, codex_icon.visible),
+                                 (selection == "claude", selection == "codex"))
 
     def test_about_submenu_matches_mac_content_and_reuses_updater(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -86,6 +126,9 @@ class ClaudeSourceTests(unittest.TestCase):
         tray = module.AiLimitTray.__new__(module.AiLimitTray)
         tray._app = app
         tray._state = module.state.load_state()
+        tray._models = module.models_entry.ModelsFeed()
+        tray._accounts = {}
+        tray._account_scans = set()
         tray._state["lang"] = "zh"
         tray._menu = module.QMenu()
         tray._check_for_updates = mock.Mock()
@@ -122,6 +165,9 @@ class ClaudeSourceTests(unittest.TestCase):
         tray = module.AiLimitTray.__new__(module.AiLimitTray)
         tray._app = app
         tray._state = module.state.load_state()
+        tray._models = module.models_entry.ModelsFeed()
+        tray._accounts = {}
+        tray._account_scans = set()
         tray._state["lang"] = "en"
         tray._menu = module.QMenu()
         tray._check_for_updates = mock.Mock()
@@ -134,7 +180,7 @@ class ClaudeSourceTests(unittest.TestCase):
         )
         self.assertEqual(
             [action.text() for action in language_action.menu().actions()],
-            ["跟随系统 Follow System", "中文", "English"],
+            ["跟随系统 Follow System", *ai_limit_i18n.NATIVE_NAMES.values()],
         )
 
     def test_refresh_interval_change_rerenders_panel_immediately(self):
@@ -186,7 +232,7 @@ class CodexSourceAndErrorIconTests(unittest.TestCase):
             "7d_reset": 123,
             "plan": "plus",
         }
-        pct, tip = module._codex_tray_display(codex, "5h", "zh")
+        pct, tip = module._codex_tray_display(codex, "5h", "zh-Hans")
         self.assertIsNone(pct)
         self.assertEqual(tip, "Codex 方案：Plus  5h: 当前未提供")
         self.assertNotIn("70", tip)
@@ -204,11 +250,12 @@ class CodexSourceAndErrorIconTests(unittest.TestCase):
         with mock.patch.object(fetchers, "live_codex_web_usage", side_effect=failure):
             result = fetchers.fetch_codex("en")
         self.assertEqual(result["error"], "Sign in to chatgpt.com with Firefox")
+        self.assertTrue(result["account_warning"])
 
     def test_codex_firefox_session_without_access_token_requests_login(self):
         failure = usage.CodexWebError("please log in", kind="auth")
         with mock.patch.object(fetchers, "live_codex_web_usage", side_effect=failure):
-            result = fetchers.fetch_codex("zh")
+            result = fetchers.fetch_codex("zh-Hans")
         self.assertEqual(result["error"], "请在 Firefox 登录 chatgpt.com")
 
     def test_codex_cookie_loader_only_probes_firefox(self):
@@ -248,6 +295,65 @@ class CodexSourceAndErrorIconTests(unittest.TestCase):
         self.assertNotIn("#e0a020", codex_colors)
         self.assertIn("#202123", codex_colors)
         self.assertIn("#e0a020", claude_colors)
+
+    def test_tray_icon_styles_render_distinct_pixels(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        app = QApplication.instance() or QApplication([])
+        images = [icon_render.render_service_pixmap(68, False, False, "codex", 20, style).toImage()
+                  for style in ("both", "number", "battery")]
+        self.assertTrue(all(not image.isNull() for image in images))
+        self.assertTrue(all(left != right for left, right in zip(images, images[1:])))
+
+
+class FirefoxAccountTests(unittest.TestCase):
+    def test_auto_skips_anonymous_profile_and_explicit_selection_never_falls_back(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict(os.environ, {"APPDATA": directory}):
+            root = pathlib.Path(directory) / "Mozilla" / "Firefox"
+            root.mkdir(parents=True)
+            (root / "profiles.ini").write_text(
+                "[Profile0]\nName=First\nIsRelative=1\nPath=first\nDefault=1\n"
+                "[Profile1]\nName=Second\nIsRelative=1\nPath=second\n", encoding="utf-8")
+            expiry = int(time.time()) + 600
+            for name, rows in {
+                "first": [("anonymous", "yes", ".claude.ai", "", expiry, "/")],
+                "second": [("sessionKey", "test-session", ".claude.ai", "", expiry, "/"),
+                           ("lastActiveOrg", "test-org", ".claude.ai", "", expiry, "/"),
+                           ("sessionKey", "other-container", ".claude.ai", "^userContextId=1", expiry, "/")],
+            }.items():
+                profile = root / name
+                profile.mkdir()
+                db = sqlite3.connect(profile / "cookies.sqlite")
+                try:
+                    db.execute("CREATE TABLE moz_cookies (name, value, host, originAttributes, expiry, path)")
+                    db.executemany("INSERT INTO moz_cookies VALUES (?, ?, ?, ?, ?, ?)", rows)
+                    db.commit()
+                finally:
+                    db.close()
+            first, second = firefox_accounts.profiles()
+            self.assertEqual(firefox_accounts.scan("claude"), [second])
+            profile, cookies = firefox_accounts.select("claude", "")
+            self.assertEqual(profile, second.key)
+            self.assertEqual(dict(cookies)["sessionKey"], "test-session")
+            with self.assertRaises(firefox_accounts.FirefoxSessionUnavailable):
+                firefox_accounts.select("claude", first.key)
+
+    def test_old_fetch_after_account_switch_only_schedules_replacement(self):
+        module = load_tray_module("account_switch_test")
+        tray = module.AiLimitTray.__new__(module.AiLimitTray)
+        tray._models = mock.Mock()
+        tray._models.take_result.return_value = False
+        tray._pending = [("fetch_service", (0, "claude", {"plan": "Pro", "profile": "old"}))]
+        tray._pending_lock = module.threading.Lock()
+        tray._fetch_generation = {"claude": 1}
+        tray._fetch_inflight = {"claude"}
+        tray._kick_background_fetch = mock.Mock()
+        tray._mail = mock.Mock()
+        tray._render = mock.Mock()
+        tray._apply_pending()
+        tray._kick_background_fetch.assert_called_once_with(only="claude")
+        tray._mail.check_early_refresh.assert_not_called()
+        tray._render.assert_not_called()
 
 
 if __name__ == "__main__":

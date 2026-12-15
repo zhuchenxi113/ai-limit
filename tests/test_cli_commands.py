@@ -137,6 +137,20 @@ class CliCommandsTest(unittest.TestCase):
         self.assertEqual(json.loads(self.state.read_text(encoding="utf-8")), intervening)
         self.assertEqual([call.args[1] for call in store.call_args_list], ["new", "old"])
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows tray preferences")
+    def test_windows_mail_config_uses_tray_keys_and_lock(self):
+        from menubar.windows import single_instance_win as instance
+        with patch.object(instance, "acquire_single_instance", return_value=None):
+            status, _, _ = self.run_cli("mail", "configure", "--codex-status", "off")
+            self.assertEqual(status, 1)
+            self.assertFalse(self.state.exists())
+        with (patch.object(instance, "acquire_single_instance", return_value=42),
+              patch.object(instance, "release_single_instance") as release):
+            status, _, error = self.run_cli("mail", "configure", "--codex-components", "codex_app")
+            self.assertEqual((status, error), (0, ""))
+            release.assert_called_once_with(42)
+        self.assertEqual(json.loads(self.state.read_text())["mail_notify_codex_components"], ["codex_app"])
+
     def test_pgrep_error_is_not_treated_as_app_closed(self):
         result = subprocess.CompletedProcess([], 3, stdout=b"", stderr=b"process list unavailable")
         with (patch.object(usage.os, "getuid", return_value=1000, create=True),

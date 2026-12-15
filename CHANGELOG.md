@@ -2,6 +2,12 @@
 
 All notable user-facing changes to AI Limit are documented here.
 
+## 0.3.40
+
+- Windows adds Firefox profile selection, configurable tray icons, mail notifications, model pricing and additional interface languages.
+- Windows mail settings use Credential Manager. Quit the tray app before changing preferences from the command line.
+- The Windows installer includes optional direct connection protection. It is disabled by default. Mirrored WSL recovery requires Python 3, ip and support for WSL boot commands.
+
 ## 0.3.39
 
 - macOS adds 15 interface languages, browser account selection, mail notifications, and model pricing.

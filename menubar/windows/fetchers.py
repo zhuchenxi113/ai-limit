@@ -3,6 +3,7 @@
 """
 import datetime
 import socket
+from menubar.windows import firefox_accounts
 import urllib.error
 
 from usage import (
@@ -21,6 +22,7 @@ from usage import (
     CODEX_STATUS_COMPONENTS_URL,
 )
 
+import ai_limit_i18n as _i18n
 from lang_win import tr as _tr
 _ZH_WEEKDAYS = "一二三四五六日"
 _EN_WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
@@ -58,45 +60,48 @@ def status_info(raw_status, selected_keys: list[str], service: str, lang: str):
         return None
     if raw_status is None:
         return {
-            "text": _tr(lang, "正在获取状态…", "Fetching status…"),
+            "text": _tr(lang, "正在获取状态…", "正在獲取狀態…", "Fetching status…"),
             "status": "loading",
             "color": _STATUS_COLORS["loading"],
         }
     if raw_status == "unknown":
         return {
-            "text": _tr(lang, "状态未知", "Status unknown"),
+            "text": _tr(lang, "状态未知", "狀態未知", "Status unknown"),
             "status": "unknown",
             "color": _STATUS_COLORS["unknown"],
         }
     result = worst_status_by_id(raw_status, selected_keys, service)
     if result is None:
         return {
-            "text": _tr(lang, "状态未知", "Status unknown"),
+            "text": _tr(lang, "状态未知", "狀態未知", "Status unknown"),
             "status": "unknown",
             "color": _STATUS_COLORS["unknown"],
         }
     status, _key, component = result
     labels = {
-        "operational": _tr(lang, "状态正常", "Operational"),
-        "under_maintenance": _tr(lang, "维护中", "Maintenance"),
-        "degraded_performance": _tr(lang, "性能下降", "Degraded"),
-        "partial_outage": _tr(lang, "部分中断", "Partial outage"),
-        "major_outage": _tr(lang, "服务中断", "Outage"),
-        "critical": _tr(lang, "服务中断", "Outage"),
+        "operational": _tr(lang, "状态正常", "狀態正常", "Operational"),
+        "under_maintenance": _tr(lang, "维护中", "維護中", "Maintenance"),
+        "degraded_performance": _tr(lang, "性能下降", "性能下降", "Degraded"),
+        "partial_outage": _tr(lang, "部分中断", "部分中斷", "Partial outage"),
+        "major_outage": _tr(lang, "服务中断", "服務中斷", "Outage"),
+        "critical": _tr(lang, "服务中断", "服務中斷", "Outage"),
     }
     return {
-        "text": labels.get(status, _tr(lang, "状态未知", "Status unknown")),
+        "text": labels.get(status, _tr(lang, "状态未知", "狀態未知", "Status unknown")),
         "status": status,
         "component": component,
         "color": _STATUS_COLORS.get(status, _STATUS_COLORS["unknown"]),
     }
 
 
-def _fmt_plan(plan, lang="zh"):
+_ZH_HANT_WEEKDAYS = "一二三四五六日"  # 数字部分简繁同字，跟简体共用
+
+
+def _fmt_plan(plan, lang="zh-Hans"):
     if not plan or plan == "?":
         return ""
     plan = str(plan).replace("_", " ").title()
-    return f" Plan: {plan}" if lang == "en" else f" 方案：{plan}"
+    return _tr(lang, " 方案：{plan}", " 方案：{plan}", " Plan: {plan}", plan=plan)
 
 
 def _fmt_reset_dt(dt, lang):
@@ -111,28 +116,73 @@ def _fmt_reset_dt(dt, lang):
         elif next_week:  wd = f"next {_EN_WEEKDAYS[dt.weekday()]}"
         else:            wd = _EN_WEEKDAYS[dt.weekday()]
         return f"{dt:%H:%M}  {wd}"
-    if days == 0:    wd = "今天"
-    elif days == 1:  wd = "明天"
-    elif days == 2:  wd = "后天"
-    elif next_week:  wd = f"下周{_ZH_WEEKDAYS[dt.weekday()]}"
-    else:            wd = f"周{_ZH_WEEKDAYS[dt.weekday()]}"
+    if lang not in ("zh-Hans", "zh-Hant"):
+        # 2026-10-11 新增的语言，同 macOS 侧 _fmt_reset_dt
+        day = _i18n.weekday(lang, dt.weekday())
+        if days == 0:    wd = _tr(lang, "今天", "今天", "today")
+        elif days == 1:  wd = _tr(lang, "明天", "明天", "tomorrow")
+        elif days == 2:  wd = _tr(lang, "后天", "後天", "2 days")
+        elif next_week:  wd = _tr(lang, "下周{day}", "下週{day}", "next {day}", day=day)
+        else:            wd = day
+        return _tr(lang, "{day} {time}", "{day} {time}", "{time}  {day}", day=wd, time=f"{dt:%H:%M}")
+    if lang == "zh-Hant":
+        if days == 0:    wd = "今天"
+        elif days == 1:  wd = "明天"
+        elif days == 2:  wd = "後天"
+        elif next_week:  wd = f"下週{_ZH_HANT_WEEKDAYS[dt.weekday()]}"
+        else:            wd = f"週{_ZH_HANT_WEEKDAYS[dt.weekday()]}"
+    else:
+        if days == 0:    wd = "今天"
+        elif days == 1:  wd = "明天"
+        elif days == 2:  wd = "后天"
+        elif next_week:  wd = f"下周{_ZH_WEEKDAYS[dt.weekday()]}"
+        else:            wd = f"周{_ZH_WEEKDAYS[dt.weekday()]}"
     if len(wd) < 3:
         wd += "　" * (3 - len(wd))
     return f"{wd} {dt:%H:%M}"
 
 
-def fmt_reset_epoch(epoch, lang="zh"):
+def fmt_reset_epoch(epoch, lang="zh-Hans"):
     try:
         return _fmt_reset_dt(epoch_to_local(int(epoch)), lang)
     except Exception:
         return "?"
 
 
-def fmt_reset_iso(iso, lang="zh"):
+def fmt_reset_iso(iso, lang="zh-Hans"):
     try:
         return _fmt_reset_dt(datetime.datetime.fromisoformat(iso).astimezone(TZ_LOCAL), lang)
     except Exception:
         return "?"
+
+
+def _fmt_reset_7d_tip(dt, lang):
+    """7d 行悬停提示：日期 + 时间点 + 剩余天数小时数（对齐 macOS）。
+
+    行内只放「周几 时间点」（与 5h 行同），这段较长的信息放悬停提示以缩窄面板。"""
+    now = datetime.datetime.now(TZ_LOCAL)
+    secs = max(0, int((dt - now).total_seconds()))
+    d, h = secs // 86400, (secs % 86400) // 3600
+    date_s = f"{dt.month}/{dt.day} {dt:%H:%M}"
+    # 文案与 macOS 同文，共用 12 种译文表里的同一条译文。
+    return _tr(lang, "{date} · 剩{d}天{h}小时", "{date} · 剩{d}天{h}小時", "{date} · {d}d {h}h left",
+               date=date_s, d=d, h=h)
+
+
+def reset_7d_tip_epoch(epoch, lang="zh-Hans"):
+    """Codex 侧 resets_at 是 epoch 秒；解析失败返回 None（不显示提示）。"""
+    try:
+        return _fmt_reset_7d_tip(epoch_to_local(int(epoch)), lang)
+    except Exception:
+        return None
+
+
+def reset_7d_tip_iso(iso, lang="zh-Hans"):
+    """Claude 侧 resets_at 是 ISO8601 字符串；解析失败返回 None。"""
+    try:
+        return _fmt_reset_7d_tip(datetime.datetime.fromisoformat(iso).astimezone(TZ_LOCAL), lang)
+    except Exception:
+        return None
 
 
 def window_shorthand(window_minutes):
@@ -144,57 +194,77 @@ def window_shorthand(window_minutes):
     return f"{round(hours / 24)}d"
 
 
-def fetch_claude(lang):
+def fetch_claude(lang, selected_profile=None):
     try:
-        data = live_claude_usage(browser="firefox")
+        key, cookies = firefox_accounts.select("claude", selected_profile) if selected_profile is not None else ("", None)
+        options = {"cookies": cookies} if cookies is not None else {}
+        data = live_claude_usage(browser="firefox", **options)
         source = "firefox"
         try:
-            plan = live_claude_plan(browser="firefox")
+            plan = live_claude_plan(browser="firefox", **options)
         except Exception:
             plan = None
         five_h = data.get("five_hour") or {}
         seven_d = data.get("seven_day") or {}
         return {
-            "5h_left":  int(round(100 - float(five_h.get("utilization", 0)))),
-            "7d_left":  int(round(100 - float(seven_d.get("utilization", 0)))),
+            "5h_left":  int(round(100 - float(five_h["utilization"]))) if five_h.get("utilization") is not None else None,
+            "7d_left":  int(round(100 - float(seven_d["utilization"]))) if seven_d.get("utilization") is not None else None,
             "5h_reset": five_h.get("resets_at"),
             "7d_reset": seven_d.get("resets_at"),
             "plan":     plan,
             "source":   source,
+            "profile": key,
+        }
+    except firefox_accounts.FirefoxSessionUnavailable:
+        return {
+            "error": _tr(lang, "请在 Firefox 登录 claude.ai", "請在 Firefox 登入 claude.ai",
+                         "Sign in to claude.ai with Firefox"),
+            "account_warning": True,
         }
     except ClaudeWebError as e:
         kind = getattr(e, "kind", "generic")
         raw_msg = str(e)
+        account_warning = kind in ("auth", "browser_session") or "cannot read browser cookies" in raw_msg
         if kind == "cloudflare":
-            msg = _tr(lang, "被拦截，打开用量页勿关", "Blocked, open Claude usage, keep open")
+            msg = _tr(lang, "被拦截，打开用量页勿关", "被攔截，開啟用量頁面並保持開啟，以觸發驗證",
+                      "Blocked, open Claude usage, keep open")
         elif kind == "auth":
-            msg = _tr(lang, "需在浏览器重新登录 claude.ai", "Re-login at claude.ai in browser")
+            if e.status == 403:
+                return {"error": _tr(lang, "当前未提供", "目前尚未提供", "Currently unavailable"),
+                        "icon_warning": False, "quota_unavailable": True}
+            msg = _tr(lang, "需在浏览器重新登录 claude.ai", "需在瀏覽器重新登入 claude.ai",
+                      "Re-login at claude.ai in browser")
         elif kind == "browser_session" or "cannot read browser cookies" in raw_msg:
             msg = _tr(lang,
                 "请在 Firefox 登录 claude.ai",
+                "請在 Firefox 登入 claude.ai",
                 "Sign in to claude.ai with Firefox")
         else:
             msg = raw_msg
             if "JSON" in msg or "DOCTYPE" in msg or "html" in msg.lower():
-                msg = _tr(lang, "网络不可用或需重新登录 claude.ai", "Network error or re-login at claude.ai required")
-        return {"error": msg}
+                msg = _tr(lang, "网络不可用或需重新登录 claude.ai", "網絡不可用或需重新登入 claude.ai",
+                          "Network error or re-login at claude.ai required")
+                account_warning = True
+        return {"error": msg, "account_warning": account_warning}
     except (socket.timeout, TimeoutError):
         return {
-            "error": _tr(lang, "网络超时，请稍后重试", "Network timeout, please retry later"),
+            "error": _tr(lang, "网络超时，请稍后重试", "網絡超時，請稍後重試", "Network timeout, please retry later"),
             "icon_warning": False,
         }
     except urllib.error.URLError:
         return {
-            "error": _tr(lang, "网络不可用", "Network unavailable"),
+            "error": _tr(lang, "网络不可用", "網絡不可用", "Network unavailable"),
             "icon_warning": False,
         }
     except Exception as e:
         return {"error": f"{type(e).__name__}: {e}"}
 
 
-def fetch_codex(lang):
+def fetch_codex(lang, selected_profile=None):
     try:
-        _ts, rl = live_codex_web_usage(browser="firefox")
+        key, cookies = firefox_accounts.select("codex", selected_profile) if selected_profile is not None else ("", None)
+        options = {"cookies": cookies} if cookies is not None else {}
+        _ts, rl = live_codex_web_usage(browser="firefox", **options)
         short_win, long_win = _classify_codex_windows(rl)
         return {
             "5h_left":  int(round(100 - short_win.get("used_percent", 0))) if short_win else None,
@@ -205,30 +275,40 @@ def fetch_codex(lang):
             "7d_label": window_shorthand(long_win.get("window_minutes")) if long_win else "7d",
             "plan":     rl.get("plan_type") or "?",
             "source":   "firefox",
+            "profile": key,
+        }
+    except firefox_accounts.FirefoxSessionUnavailable:
+        return {
+            "error": _tr(lang, "请在 Firefox 登录 chatgpt.com", "請在 Firefox 登入 chatgpt.com",
+                         "Sign in to chatgpt.com with Firefox"),
+            "account_warning": True,
         }
     except CodexAuthError:
         return {"error": _tr(lang,
             "无 Codex 权限（可能未订阅或需重新登录）",
-            "No Codex access (subscription required or re-login needed)")}
+            "無 Codex 權限（可能未訂閱或需重新登入）",
+            "No Codex access (subscription required or re-login needed)"), "account_warning": True}
     except CodexWebError as e:
         kind = getattr(e, "kind", "generic")
         msg = str(e)
         if kind in ("browser_session", "auth") or "cannot read chatgpt.com cookies" in msg:
             msg = _tr(lang,
                 "请在 Firefox 登录 chatgpt.com",
+                "請在 Firefox 登入 chatgpt.com",
                 "Sign in to chatgpt.com with Firefox")
+            return {"error": msg, "account_warning": True}
         elif kind in ("network", "timeout") or "timed out" in msg or "urlopen" in msg:
-            msg = _tr(lang, "网络超时，请稍后重试", "Network timeout, please retry later")
+            msg = _tr(lang, "网络超时，请稍后重试", "網絡超時，請稍後重試", "Network timeout, please retry later")
             return {"error": msg, "icon_warning": False}
         return {"error": msg}
     except (socket.timeout, TimeoutError):
         return {
-            "error": _tr(lang, "网络超时，请稍后重试", "Network timeout, please retry later"),
+            "error": _tr(lang, "网络超时，请稍后重试", "網絡超時，請稍後重試", "Network timeout, please retry later"),
             "icon_warning": False,
         }
     except urllib.error.URLError:
         return {
-            "error": _tr(lang, "网络不可用", "Network unavailable"),
+            "error": _tr(lang, "网络不可用", "網絡不可用", "Network unavailable"),
             "icon_warning": False,
         }
     except Exception as e:

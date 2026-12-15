@@ -7,8 +7,11 @@
 v1 范围（已实现）：Claude/Codex 用量图标 + 详情菜单、5h/7d 显示切换、
 刷新频率、语言切换、开机自启、检查更新（Ed25519 验签和版本校验通过后，
 以可见的 Inno Setup 向导安装，见 updater_win.py）。
+与 macOS 对齐的后续功能：邮件通知（状态异常/恢复、7 天额度提前刷新，见
+mail_notify.py / mail_dialog.py）、模型价格对比入口（models_entry.py）、
+7d 行悬停提示。
 
-菜单栏样式固定用"电池条+数字"组合；服务状态支持 Statuspage 组件级勾选。
+托盘图标可选数字、电池或两者组合。服务状态支持 Statuspage 组件级勾选。
 """
 import pathlib
 import sys
@@ -22,13 +25,15 @@ sys.path.insert(0, str(_HERE))
 sys.path.insert(0, str(_REPO))
 
 from PySide6.QtCore import QPoint, QTimer
-from PySide6.QtGui import QAction, QActionGroup, QFont, QGuiApplication
+from PySide6.QtGui import QAction, QActionGroup, QFont, QGuiApplication, QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
+import ai_limit_i18n as _i18n
 from usage import (
     __version__, epoch_to_local,  # noqa: F401  (epoch_to_local re-exported for fetchers)
     CLAUDE_STATUS_PAGE_URL, CODEX_STATUS_PAGE_URL,
     status_channels, normalize_status_selection,
+    detect_mail_provider, mail_get_auth_code, mail_set_auth_code, mail_delete_auth_code,
 )
 import state
 from lang_win import detect_system_lang, tr
@@ -37,8 +42,12 @@ from trayicon_win32 import Win32TrayIcon, icon_pixel_size
 from autostart_win import is_autostart_enabled, set_autostart
 from dialogs import app_icon, show_alert
 import fetchers
+from menubar.windows import firefox_accounts
 import updater_win
 from usage_panel import UsagePanel
+from mail_notify import MailNotifier
+from mail_dialog import show_mail_settings
+import models_entry
 from single_instance_win import acquire_single_instance, release_single_instance
 
 _SYSTEM_LANG = detect_system_lang()
@@ -51,8 +60,8 @@ _GITEE_PAGE = "https://gitee.com/zhuchenxi113/ai-limit/releases"
 
 # 固定 GUID，让 Explorer 把 Claude/Codex 两个图标当独立身份持久化排序/固定位置
 # （2026-07-20 查证：同一进程发出的多个 QSystemTrayIcon 共享同一条
-# NotifyIconSettings 记录，导致其中一个图标无法被拖拽重新排序，见
-# docs/reference/lessons.md）。这两个 GUID 一旦发布就不能再改，否则老用户
+# NotifyIconSettings 记录，导致其中一个图标无法被拖拽重新排序）。
+# 这两个 GUID 一旦发布就不能再改，否则老用户
 # 会看到"新图标"出现在默认位置，之前保存的排序/固定状态全部丢失。
 _CLAUDE_ICON_GUID = "501b4443-6568-40a4-bc28-79b8a6c29d55"
 _CODEX_ICON_GUID = "6a3ddf3b-8438-472a-8074-c10bba1bc272"
@@ -77,12 +86,12 @@ def _codex_tray_display(codex: dict, mode: str, lang: str):
     pct = codex["5h_left"] if mode == "5h" else codex["7d_left"]
     plan = fetchers._fmt_plan(codex.get("plan"), lang)
     if pct is None:
-        unavailable = tr(lang, "当前未提供", "Currently unavailable")
+        unavailable = tr(lang, "当前未提供", "目前尚未提供", "Currently unavailable")
         return None, f"Codex{plan}  {mode}: {unavailable}"
 
     reset = (fetchers.fmt_reset_epoch(codex["5h_reset"], lang) if mode == "5h"
              else fetchers.fmt_reset_epoch(codex["7d_reset"], lang))
-    tip = f"Codex{plan}  {mode}: {pct}%  {tr(lang, '重置', 'reset')} {reset}"
+    tip = f"Codex{plan}  {mode}: {pct}%  {tr(lang, '重置', '重置', 'reset')} {reset}"
     return pct, tip
 
 
@@ -90,15 +99,19 @@ class AiLimitTray:
     def __init__(self, app: QApplication):
         self._app = app
         self._state = state.load_state()
-        self._claude, self._codex = state.load_cache()
+        self._claude = self._codex = None
         self._claude_status_raw = None
         self._codex_status_raw = None
         self._last_updated = None
+        self._models = models_entry.ModelsFeed()
+        self._mail = MailNotifier(self._state, lambda: state.save_state(self._state), self._lang)
 
         self._pending = []
         self._pending_lock = threading.Lock()
-        self._fetch_generation = 0
+        self._fetch_generation = dict.fromkeys(("claude", "codex"), 0)
         self._fetch_inflight = set()
+        self._accounts = {}
+        self._account_scans = set()
         self._last_fetch_started = {}
         self._status_inflight = set()
         self._last_status_started = {}
@@ -143,8 +156,8 @@ class AiLimitTray:
 
         self._render()
         self._update_visibility()
-        self._claude_icon.show()
-        self._codex_icon.show()
+        # 启动这一刻读一次已保存的邮件授权码；之后后台轮询绝不再读凭据管理器。
+        self._mail.load_auth_code_on_startup()
         self._kick_background_fetch()
         self._check_update_failure_marker()
 
@@ -155,12 +168,11 @@ class AiLimitTray:
             return
         lang = self._lang()
         show_alert(
-            tr(lang, "自动更新可能未完成", "Auto-Update May Be Incomplete"),
-            tr(lang, f"当前仍是 {__version__}，上次触发的更新目标是 {result.get('target_version', '?')}。"
-                     f"可前往下载页手动更新。",
-                     f"Still on {__version__}; the last update targeted {result.get('target_version', '?')}. "
-                     "You can update manually from the download page."),
-            tr(lang, "好", "OK"),
+            tr(lang, "自动更新可能未完成", "自動更新可能未完成", "Auto-Update May Be Incomplete"),
+            tr(lang, "当前仍是 {__version__}，上次触发的更新目标是 {get_text}。可前往下载页手动更新。",
+                     "目前仍是 {__version__}，上次觸發的更新目標是 {get_text}。可前往下載頁手動更新。",
+                     "Still on {__version__}; the last update targeted {get_text}. You can update manually from the download page.", __version__=__version__, get_text=result.get('target_version', '?')),
+            tr(lang, "好", "好", "OK"),
             parent=self._panel,
         )
 
@@ -171,7 +183,10 @@ class AiLimitTray:
 
     def _lang(self) -> str:
         choice = self._state.get("lang", "auto")
-        return choice if choice in ("zh", "en") else _SYSTEM_LANG
+        if choice == "zh":
+            # 旧版偏好文件里的二态值（改造前只有 zh/en），向后兼容映射到简体。
+            return "zh-Hans"
+        return choice if choice in _i18n.LANGS else _SYSTEM_LANG
 
     def _update_visibility(self):
         bar_svc = self._state.get("bar_services") or ["claude", "codex"]
@@ -210,14 +225,20 @@ class AiLimitTray:
         self._claude_detail_action.setEnabled(False)
         self._codex_detail_action = m.addAction("Codex")
         self._codex_detail_action.setEnabled(False)
+        self._account_menus = {}
+        for service, label in (("claude", "Claude Code"), ("codex", "Codex")):
+            submenu = m.addMenu(label)
+            self._account_menus[service] = (submenu, label)
+            self._rebuild_account_menu(service)
         m.addSeparator()
 
-        mode_menu = m.addMenu(tr(lang, "图标显示周期", "Icon Display Period"))
+        mode_menu = m.addMenu(tr(lang, "图标显示周期", "圖示顯示週期", "Icon Display Period"))
         self._window_group = QActionGroup(mode_menu)
         self._window_group.setExclusive(True)
         self._window_actions = {}
         selected_window = self._state.get("global", "5h")
-        for mode, label in (("5h", tr(lang, "5 小时", "5-hour")), ("7d", tr(lang, "7 天", "7-day"))):
+        for mode, label in (("5h", tr(lang, "5 小时", "5 小時", "5-hour")),
+                             ("7d", tr(lang, "7 天", "7 天", "7-day"))):
             act = mode_menu.addAction(label)
             act.setCheckable(True)
             act.setChecked(mode == selected_window)
@@ -225,7 +246,7 @@ class AiLimitTray:
             self._window_group.addAction(act)
             self._window_actions[mode] = act
 
-        bar_menu = m.addMenu(tr(lang, "托盘图标", "Tray Icons"))
+        bar_menu = m.addMenu(tr(lang, "托盘图标", "通知區域圖示", "Tray Icons"))
         self._bar_service_actions = {}
         bar_services = self._state.get("bar_services") or ["claude", "codex"]
         for service, label in (("claude", "Claude Code"), ("codex", "Codex")):
@@ -236,8 +257,21 @@ class AiLimitTray:
                 lambda checked, svc=service: self._toggle_service("bar_services", svc, checked)
             )
             self._bar_service_actions[service] = act
+        bar_menu.addSeparator()
+        style_group = QActionGroup(bar_menu)
+        style_group.setExclusive(True)
+        for style, label in (
+            ("both", tr(lang, "数字 + 电池", "數字 + 電池", "Number + battery")),
+            ("number", tr(lang, "仅数字", "僅數字", "Number only")),
+            ("battery", tr(lang, "仅电池", "僅電池", "Battery only")),
+        ):
+            action = bar_menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(style == self._state.get("bar_style", "both"))
+            style_group.addAction(action)
+            action.triggered.connect(lambda checked, style=style: self._set_bar_style(style, checked))
 
-        panel_menu = m.addMenu(tr(lang, "面板内容", "Panel Content"))
+        panel_menu = m.addMenu(tr(lang, "面板内容", "面板內容", "Panel Content"))
         self._panel_service_actions = {}
         panel_services = self._state.get("panel_services") or []
         for service, label in (("claude", "Claude Code"), ("codex", "Codex")):
@@ -249,7 +283,7 @@ class AiLimitTray:
             )
             self._panel_service_actions[service] = act
 
-        status_menu = m.addMenu(tr(lang, "服务状态", "Service Status"))
+        status_menu = m.addMenu(tr(lang, "服务状态", "服務狀態", "Service Status"))
         self._status_actions = {"claude": {}, "codex": {}}
         status_specs = (
             ("claude", "Claude", CLAUDE_STATUS_PAGE_URL),
@@ -257,7 +291,9 @@ class AiLimitTray:
         )
         for service, label, page_url in status_specs:
             submenu = status_menu.addMenu(label)
-            open_status = submenu.addAction(tr(lang, "打开官方状态页", "Open Official Status Page"))
+            open_status = submenu.addAction(
+                tr(lang, "打开官方状态页", "開啟官方狀態頁面", "Open Official Status Page")
+            )
             open_status.triggered.connect(lambda checked=False, url=page_url: webbrowser.open(url))
             submenu.addSeparator()
             selected = self._state.get(f"{service}_status_components") or []
@@ -273,11 +309,14 @@ class AiLimitTray:
                 )
                 self._status_actions[service][key] = act
 
-        refresh_menu = m.addMenu(tr(lang, "刷新频率", "Refresh Interval"))
+        mail_act = m.addAction(tr(lang, "邮件通知", "郵件通知", "Mail Notification"))
+        mail_act.triggered.connect(self._open_mail_settings)
+
+        refresh_menu = m.addMenu(tr(lang, "刷新频率", "重新整理間隔", "Refresh Interval"))
         refresh_group = QActionGroup(refresh_menu)
         refresh_group.setExclusive(True)
         for mins in _REFRESH_MINS:
-            label = tr(lang, f"{mins} 分钟", f"{mins} min")
+            label = tr(lang, "{mins} 分钟", "{mins} 分鐘", "{mins} min", mins=mins)
             act = refresh_menu.addAction(label)
             act.setCheckable(True)
             act.setChecked(self._state.get("refresh_min", 1) == mins)
@@ -289,57 +328,129 @@ class AiLimitTray:
         lang_menu = m.addMenu("语言 Language")
         lang_group = QActionGroup(lang_menu)
         lang_group.setExclusive(True)
-        for code, label in (("auto", "跟随系统 Follow System"),
-                             ("zh", "中文"), ("en", "English")):
+        current_lang_choice = self._state.get("lang", "auto")
+        if current_lang_choice == "zh":
+            # 旧版偏好文件里的二态值（改造前只有 zh/en），向后兼容映射到简体。
+            current_lang_choice = "zh-Hans"
+        for code, label in (("auto", "跟随系统 Follow System"), *_i18n.NATIVE_NAMES.items()):
             act = lang_menu.addAction(label)
             act.setCheckable(True)
-            act.setChecked(self._state.get("lang", "auto") == code)
+            act.setChecked(current_lang_choice == code)
             act.triggered.connect(lambda checked, c=code: self._set_lang(c))
             lang_group.addAction(act)
 
         m.addSeparator()
-        autostart_act = m.addAction(tr(lang, "开机自启", "Start at Login"))
+        self._models_action = m.addAction("")
+        self._models_action.triggered.connect(self._open_models_page)
+        self._render_models_row()
+        autostart_act = m.addAction(tr(lang, "开机自启", "登入時啟動", "Start at Login"))
         autostart_act.setCheckable(True)
         autostart_act.setChecked(is_autostart_enabled())
         autostart_act.triggered.connect(self._toggle_autostart)
 
         m.addSeparator()
         about_menu = m.addMenu(
-            tr(lang, f"关于（AI Limit {__version__}）", f"About (AI Limit {__version__})")
+            tr(lang, "关于（AI Limit {__version__}）", "關於（AI Limit {__version__}）",
+               "About (AI Limit {__version__})", __version__=__version__)
         )
         version_act = about_menu.addAction(f"AI Limit {__version__}")
         version_act.triggered.connect(lambda: webbrowser.open(_PROJECT_URL))
 
         author_act = about_menu.addAction(
-            tr(lang, "作者：zhuchenxi", "Author: zhuchenxi")
+            tr(lang, "作者：zhuchenxi", "作者：zhuchenxi", "Author: zhuchenxi")
         )
         author_act.triggered.connect(
-            lambda: webbrowser.open(_AUTHOR_URL_ZH if self._lang() == "zh" else _AUTHOR_URL_EN)
+            lambda: webbrowser.open(
+                _AUTHOR_URL_ZH if self._lang() in ("zh-Hans", "zh-Hant") else _AUTHOR_URL_EN)
         )
 
         self._check_update_action = about_menu.addAction(
-            tr(lang, "检查更新", "Check for Updates")
+            tr(lang, "检查更新", "檢查更新", "Check for Updates")
         )
         self._check_update_action.triggered.connect(self._check_for_updates)
 
         star_act = about_menu.addAction(
-            tr(lang, "⭐ 给个 Star，鼓励作者", "⭐ Star on GitHub — support the author")
+            tr(lang, "⭐ 给个 Star，鼓励作者", "⭐ 給個 Star，鼓勵作者", "⭐ Star on GitHub — support the author")
         )
         star_act.triggered.connect(lambda: webbrowser.open(_PROJECT_URL))
 
         about_desc = about_menu.addAction(
-            tr(lang, "Claude Code / Codex 额度监控", "Claude Code / Codex quota monitor")
+            tr(lang, "Claude Code / Codex 额度监控", "Claude Code / Codex 額度監控",
+               "Claude Code / Codex quota monitor")
         )
         about_desc.setEnabled(False)
         about_source = about_menu.addAction(
             tr(lang, "数据来源：本地日志 + 官方网页接口",
+               "資料來源：本地日誌 + 官方網頁介面",
                "Source: local logs + official web endpoints")
         )
         about_source.setEnabled(False)
 
         m.addSeparator()
-        quit_act = m.addAction(tr(lang, "退出", "Quit"))
+        quit_act = m.addAction(tr(lang, "退出", "退出", "Quit"))
         quit_act.triggered.connect(self._app.quit)
+
+    def _rebuild_account_menu(self, service):
+        menu, label = self._account_menus[service]
+        lang = self._lang()
+        key = self._state.get(f"firefox_{service}_profile", "")
+        profiles = self._accounts.get(service)
+        auto = tr(lang, "自动", "自動", "Auto")
+        current = self._state.get(f"firefox_{service}_profile_label", key) if key else auto
+        menu.setTitle(tr(lang, "{name} 账号（{cur}）", "{name} 帳號（{cur}）",
+                         "{name} account ({cur})", name=label, cur=current))
+        menu.clear()
+        auto_action = menu.addAction(auto)
+        auto_action.setCheckable(True)
+        auto_action.setChecked(not key)
+        auto_action.triggered.connect(lambda: self._select_account(service, "", ""))
+        for profile in profiles or []:
+            action = menu.addAction(profile.name.replace("&", "&&"))
+            action.setCheckable(True)
+            action.setChecked(profile.key == key)
+            action.triggered.connect(
+                lambda checked=False, profile=profile:
+                self._select_account(service, profile.key, profile.name))
+        if key and profiles is not None and not any(profile.key == key for profile in profiles):
+            missing = tr(lang, "（未检测到）", "（未偵測到）", " (not detected)")
+            menu.addAction((current + missing).replace("&", "&&")).setEnabled(False)
+        menu.addSeparator()
+        scan = menu.addAction(
+            tr(lang, "检测已登录账号", "偵測已登入帳號", "Scan signed-in accounts") if profiles is None else
+            tr(lang, "重新检测已登录账号", "重新偵測已登入帳號", "Rescan signed-in accounts"))
+        scan.setEnabled(service not in self._account_scans)
+        scan.triggered.connect(lambda: self._scan_accounts(service))
+
+    def _scan_accounts(self, service):
+        if service in self._account_scans:
+            return
+        self._account_scans.add(service)
+        self._rebuild_account_menu(service)
+
+        def scan():
+            try:
+                profiles = firefox_accounts.scan(service)
+            except OSError:
+                profiles = []
+            self._queue_pending("account_scan", (service, profiles))
+
+        threading.Thread(target=scan, daemon=True).start()
+
+    def _select_account(self, service, profile, label):
+        field = f"firefox_{service}_profile"
+        if self._state.get(field, "") == profile:
+            self._rebuild_account_menu(service)
+            return
+        self._state[field] = profile
+        self._state[f"{field}_label"] = label
+        self._fetch_generation[service] += 1
+        self._mail.reset_account(service)
+        state.save_state(self._state)
+        setattr(self, f"_{service}", None)
+        state.save_cache(self._claude, self._codex)
+        self._rebuild_account_menu(service)
+        self._render()
+        self._kick_background_fetch(only=service)
 
     def _set_window(self, mode, checked):
         if not checked or mode not in ("5h", "7d"):
@@ -350,6 +461,12 @@ class AiLimitTray:
         self._state["display_windows"] = [mode]
         state.save_state(self._state)
         self._render()
+
+    def _set_bar_style(self, style, checked):
+        if checked:
+            self._state["bar_style"] = style
+            state.save_state(self._state)
+            self._render()
 
     def _toggle_service(self, key, service, checked):
         selected = list(self._state.get(key) or [])
@@ -406,6 +523,135 @@ class AiLimitTray:
                 if act is not None:
                     act.setText(self._status_display_name(service, key, official_name))
 
+    # ── 模型价格入口 ──────────────────────────────────────────────────────
+
+    def _render_models_row(self):
+        """有没看过的新模型：入口名后跟「Opus 5.5」并带蓝色「新」徽章；否则就是普通入口。
+        抓取失败/数据过期时不挂徽章，也不沿用旧值。"""
+        lang = self._lang()
+        base = tr(lang, "模型价格对比", "模型價格對比", "Model pricing")
+        new = self._models.announce(self._state.get("models_seen", []))
+        if not new:
+            self._models_action.setText(base)
+            self._models_action.setIcon(QIcon())
+            return
+        self._models_action.setText(f"{base}    {models_entry.new_models_summary(new, lang)}")
+        ratio = QGuiApplication.primaryScreen().devicePixelRatio()
+        self._models_action.setIcon(QIcon(models_entry.badge_pixmap(tr(lang, "新", "新", "New"), ratio)))
+
+    def _open_models_page(self):
+        """点击：打开网页（带上 App 当前语言），并把当前提示的新模型记为已看过。"""
+        new = self._models.announce(self._state.get("models_seen", []))
+        if new:
+            seen = list(self._state.get("models_seen", []))
+            for model in new:
+                if model["id"] not in seen:
+                    seen.append(model["id"])
+            self._state["models_seen"] = seen[-200:]
+            state.save_state(self._state)
+        webbrowser.open(models_entry.page_url(self._lang()))
+        self._render_models_row()
+
+    # ── 邮件通知设置 ──────────────────────────────────────────────────────
+
+    def _mail_status_names(self):
+        """对话框里的状态组件列表：(内部 key, 展示名)，展示名优先用 API 返回的官方名称。"""
+        return {
+            service: [(key, self._status_display_name(service, key, name))
+                      for key, _cid, name in status_channels(service)]
+            for service in ("claude", "codex")
+        }
+
+    def _open_mail_settings(self):
+        lang = self._lang()
+        services = ("claude", "codex")
+        mail_settings = {
+            service: {
+                "enabled": self._state.get(f"mail_notify_{service}", False),
+                "early_refresh": self._state.get(f"mail_notify_{service}_early_refresh", False),
+                "components": self._state.get(f"mail_notify_{service}_components") or [],
+            }
+            for service in services
+        }
+        result = show_mail_settings(
+            lang, self._state.get("mail_from", ""), self._state.get("mail_to", ""),
+            self._state.get("mail_auth_code_saved", False), mail_settings,
+            self._mail_status_names(), parent=None)
+        if result is None:
+            return
+        from_addr, auth_code, to_addr, settings = result
+        ok = tr(lang, "好", "好", "OK")
+        failed = tr(lang, "配置失败", "配置失敗", "Configuration failed")
+        enabled_services = [s for s in services if settings[s]["enabled"]]
+        # 校验按"是否需要真的发信"判断：状态通知和提前刷新提醒任一打开都算；
+        # 否则只开提前刷新会绕过邮箱校验，保存后功能悄悄不生效。
+        mail_needed = [s for s in services if settings[s]["enabled"] or settings[s]["early_refresh"]]
+        # 纯粹想关掉所有开关时，不该被"邮箱格式不对"拦住保存不了。
+        if mail_needed and (not from_addr or "@" not in from_addr):
+            show_alert(failed, tr(lang, "邮箱地址无效。", "郵箱地址無效。", "Invalid email address."), ok)
+            return
+        if mail_needed and detect_mail_provider(from_addr) is None:
+            show_alert(
+                tr(lang, "暂不支持该邮箱", "暫不支援該郵箱", "Unsupported email provider"),
+                tr(lang, "目前只支持 Gmail / QQ / 163 / 126 / Outlook / iCloud。",
+                   "目前只支援 Gmail / QQ / 163 / 126 / Outlook / iCloud。",
+                   "Currently only Gmail / QQ / 163 / 126 / Outlook / iCloud are supported."), ok)
+            return
+        # 组件校验只针对"异常/恢复"通知；提前刷新提醒不依赖状态组件。
+        missing = [s for s in enabled_services if not settings[s]["components"]]
+        if missing:
+            names = "、".join("Claude Code" if s == "claude" else "Codex" for s in missing)
+            show_alert(failed,
+                       tr(lang, "请至少为 {names} 选择一个邮件监控的状态组件。",
+                          "請至少為 {names} 選擇一個郵件監控的狀態元件。",
+                          "Select at least one status component to notify for {names}.", names=names), ok)
+            return
+        account_changed = from_addr != self._state.get("mail_from")
+        if auth_code:
+            try:
+                mail_set_auth_code(from_addr, auth_code)
+            except Exception as e:
+                show_alert(failed,
+                           tr(lang, "授权码无法保存到 Windows 凭据管理器：{err}",
+                              "授權碼無法儲存到 Windows 認證管理員：{err}",
+                              "Could not save the auth code to Windows Credential Manager: {err}",
+                              err=type(e).__name__),
+                           ok)
+                return
+            auth_code_saved, session_code = True, auth_code
+        elif mail_needed:
+            session_code = None if account_changed else (
+                self._mail.auth_code or mail_get_auth_code(from_addr))
+            if account_changed or not session_code:
+                show_alert(
+                    tr(lang, "缺少授权码", "缺少授權碼", "Auth code required"),
+                    tr(lang, "换了新邮箱账号，必须同时填写该账号的授权码。",
+                       "換了新郵箱帳號，必須同時填寫該帳號的授權碼。",
+                       "You switched to a new account — its auth code is required."), ok)
+                return
+            auth_code_saved = True
+        else:
+            # 同一账号未填新授权码：沿用已保存的；换账号且没启用通知时明确标记为未保存。
+            auth_code_saved = self._state.get("mail_auth_code_saved", False) and not account_changed
+            session_code = None if account_changed else self._mail.auth_code
+        if account_changed:
+            old_addr = self._state.get("mail_from")
+            if old_addr:
+                mail_delete_auth_code(old_addr)
+        self._state["mail_from"] = from_addr
+        self._state["mail_to"] = to_addr
+        self._state["mail_auth_code_saved"] = auth_code_saved
+        self._mail.auth_code = session_code
+        for service in services:
+            self._state[f"mail_notify_{service}"] = settings[service]["enabled"]
+            self._state[f"mail_notify_{service}_early_refresh"] = settings[service]["early_refresh"]
+            self._state[f"mail_notify_{service}_components"] = settings[service]["components"]
+        state.save_state(self._state)
+        # 新开的开关要立刻有数据可判：触发一次抓取，不等下一个定时轮询。
+        self._last_fetch_started.clear()
+        self._last_status_started.clear()
+        self._kick_background_fetch()
+
     def _set_refresh_min(self, mins):
         self._state["refresh_min"] = mins
         state.save_state(self._state)
@@ -424,7 +670,7 @@ class AiLimitTray:
     def _check_for_updates(self):
         lang = self._lang()
         self._check_update_action.setEnabled(False)
-        self._check_update_action.setText(tr(lang, "检查中…", "Checking…"))
+        self._check_update_action.setText(tr(lang, "检查中…", "檢查中…", "Checking…"))
 
         def _worker():
             info = updater_win.fetch_latest_release_info()
@@ -472,39 +718,40 @@ class AiLimitTray:
         with self._pending_lock:
             self._pending.append((kind, payload))
 
-    def _kick_background_fetch(self):
+    def _kick_background_fetch(self, only=None):
         # 托盘和面板是两个独立显示维度；任一处需要就必须抓取。
         services = set(self._state.get("bar_services") or [])
         services.update(self._state.get("panel_services") or [])
+        # 邮件通知不依附显示开关：不显示某服务也要在它异常/额度提前刷新时发信。
+        quota_needed = services | self._mail.services_needing_quota()
+        status_needed = services | self._mail.services_needing_status()
+        if only is None:
+            self._models.kick()   # 内部限频，通常一小时才真正请求一次
+        else:
+            quota_needed, status_needed = {only}, set()
         now = datetime.datetime.now().timestamp()
         to_fetch = []
         status_to_fetch = []
         with self._pending_lock:
-            retry_until = self._state.get("oauth_retry_until") or {}
-            for service in services:
+            for service in status_needed:
                 if (service not in self._status_inflight and
                         now - float(self._last_status_started.get(service, 0)) >= 55):
                     self._status_inflight.add(service)
                     self._last_status_started[service] = now
                     status_to_fetch.append(service)
-                # Claude 只走 Firefox 网页路径，旧 OAuth 退避不能阻止它刷新。
-                retry_blocked = (service != "claude" and
-                                 now < float(retry_until.get(service, 0)))
+            for service in quota_needed:
                 if (service not in self._fetch_inflight and
-                        not retry_blocked and
-                        now - float(self._last_fetch_started.get(service, 0)) >= 55):
+                        (only is not None or now - self._last_fetch_started.get(service, 0) >= 55)):
                     self._fetch_inflight.add(service)
                     self._last_fetch_started[service] = now
                     to_fetch.append(service)
             if not to_fetch and not status_to_fetch:
                 return False
-            if to_fetch:
-                self._fetch_generation += 1
-                generation = self._fetch_generation
         for service in to_fetch:
             threading.Thread(
                 target=self._async_refresh_service,
-                args=(service, generation),
+                args=(service, self._fetch_generation[service],
+                      self._state.get(f"firefox_{service}_profile", "")),
                 daemon=True,
             ).start()
         for service in status_to_fetch:
@@ -515,48 +762,39 @@ class AiLimitTray:
             ).start()
         return True
 
-    def _async_refresh_service(self, service, generation):
+    def _async_refresh_service(self, service, generation, profile):
         lang = self._lang()
-        data = fetchers.fetch_claude(lang) if service == "claude" else fetchers.fetch_codex(lang)
+        fetch = fetchers.fetch_claude if service == "claude" else fetchers.fetch_codex
+        data = fetch(lang, profile)
         self._queue_pending("fetch_service", (generation, service, data))
 
     def _async_refresh_status(self, service):
         current_status = fetchers.fetch_service_status(service)
         self._queue_pending("status_service", (service, current_status))
+        self._mail.check_status(service, current_status)
 
     def _apply_pending(self):
+        if self._models.take_result():
+            self._render_models_row()
         with self._pending_lock:
             pending = self._pending.pop(0) if self._pending else None
         if pending is None:
             return
         kind, payload = pending
-        if kind == "fetch_service":
+        if kind == "account_scan":
+            service, profiles = payload
+            self._account_scans.discard(service)
+            self._accounts[service] = profiles
+            self._rebuild_account_menu(service)
+        elif kind == "fetch_service":
             generation, service, data = payload
             with self._pending_lock:
                 self._fetch_inflight.discard(service)
-                if generation != self._fetch_generation:
-                    return
-            if data.get("transient"):
-                retry_after = max(60, int(data.get("retry_after") or 120))
-                retry_until = dict(self._state.get("oauth_retry_until") or {})
-                retry_until[service] = datetime.datetime.now().timestamp() + retry_after
-                self._state["oauth_retry_until"] = retry_until
-                state.save_state(self._state)
-                if service == "claude":
-                    self._claude = data
-                    claude, codex = data, None
-                else:
-                    self._codex = data
-                    claude, codex = None, data
-                state.save_cache(self._claude, self._codex)
-                state.append_history(claude, codex)
-                self._render()
+            if generation != self._fetch_generation[service]:
+                self._kick_background_fetch(only=service)
                 return
-            retry_until = dict(self._state.get("oauth_retry_until") or {})
-            if service in retry_until:
-                retry_until.pop(service, None)
-                self._state["oauth_retry_until"] = retry_until
-                state.save_state(self._state)
+            self._mail.check_early_refresh(service, data)
+            self._mail.kick_pending_delivery()
             if service == "claude":
                 self._claude = data
                 claude, codex = data, None
@@ -579,22 +817,24 @@ class AiLimitTray:
         elif kind == "update_check":
             lang = self._lang()
             self._check_update_action.setEnabled(True)
-            self._check_update_action.setText(tr(lang, "检查更新", "Check for Updates"))
+            self._check_update_action.setText(tr(lang, "检查更新", "檢查更新", "Check for Updates"))
             info = payload
             if info.get("error"):
                 show_alert(
-                    tr(lang, "检查更新失败", "Update Check Failed"),
-                    tr(lang, "网络不可用或 GitHub/Gitee 均无法访问", "Network unavailable or both GitHub/Gitee unreachable"),
-                    tr(lang, "好", "OK"),
+                    tr(lang, "检查更新失败", "檢查更新失敗", "Update Check Failed"),
+                    tr(lang, "网络不可用或 GitHub/Gitee 均无法访问", "網絡不可用或 GitHub/Gitee 均無法訪問",
+                       "Network unavailable or both GitHub/Gitee unreachable"),
+                    tr(lang, "好", "好", "OK"),
                     parent=self._panel,
                 )
                 return
             latest = info.get("latest", "")
             if not latest or updater_win._version_tuple(latest) <= updater_win._version_tuple(__version__):
                 show_alert(
-                    tr(lang, "已经是最新版本", "Up to Date"),
-                    tr(lang, f"当前版本 {__version__}，无需更新。", f"Version {__version__}; no update is needed."),
-                    tr(lang, "确定", "OK"),
+                    tr(lang, "已经是最新版本", "已經是最新版本", "Up to Date"),
+                    tr(lang, "当前版本 {__version__}，无需更新。", "目前版本 {__version__}，無需更新。",
+                       "Version {__version__}; no update is needed.", __version__=__version__),
+                    tr(lang, "确定", "確定", "OK"),
                     parent=self._panel,
                     status="success",
                 )
@@ -603,11 +843,12 @@ class AiLimitTray:
                 # 找到了新版本但这次 Release 没有 Windows 安装包资产（比如刚发版
                 # 还没传完），只能退到手动下载页，不能假装能自动更新。
                 opened = show_alert(
-                    tr(lang, "发现新版本", "New Version Available"),
-                    tr(lang, f"当前 {__version__}，最新 {latest}，但未找到 Windows 安装包，是否前往下载页？",
-                             f"Current {__version__}, latest {latest}, but no Windows installer asset found. Open download page?"),
-                    tr(lang, "打开下载页", "Open Download Page"),
-                    tr(lang, "取消", "Cancel"),
+                    tr(lang, "发现新版本", "發現新版本", "New Version Available"),
+                    tr(lang, "当前 {__version__}，最新 {latest}，但未找到 Windows 安装包，是否前往下载页？",
+                             "目前 {__version__}，最新 {latest}，但未找到 Windows 安裝包，是否前往下載頁？",
+                             "Current {__version__}, latest {latest}, but no Windows installer asset found. Open download page?", __version__=__version__, latest=latest),
+                    tr(lang, "打开下载页", "開啟下載頁面", "Open Download Page"),
+                    tr(lang, "取消", "取消", "Cancel"),
                     parent=self._panel,
                 )
                 if opened:
@@ -616,14 +857,13 @@ class AiLimitTray:
                 return
             if not info.get("signature_url"):
                 opened = show_alert(
-                    tr(lang, "发现新版本", "New Version Available"),
+                    tr(lang, "发现新版本", "發現新版本", "New Version Available"),
                     tr(lang,
-                       f"当前 {__version__}，最新 {latest}，但 Windows 安装包缺少 Ed25519 发布签名，"
-                       "为安全起见不能自动运行。是否前往下载页？",
-                       f"Current {__version__}, latest {latest}, but the Windows installer is missing its "
-                       "Ed25519 release signature and cannot be run automatically. Open the download page?"),
-                    tr(lang, "打开下载页", "Open Download Page"),
-                    tr(lang, "取消", "Cancel"),
+                       "当前 {__version__}，最新 {latest}，但 Windows 安装包缺少 Ed25519 发布签名，为安全起见不能自动运行。是否前往下载页？",
+                       "目前 {__version__}，最新 {latest}，但 Windows 安裝包缺少 Ed25519 發佈簽名，為安全起見不能自動執行。是否前往下載頁？",
+                       "Current {__version__}, latest {latest}, but the Windows installer is missing its Ed25519 release signature and cannot be run automatically. Open the download page?", __version__=__version__, latest=latest),
+                    tr(lang, "打开下载页", "開啟下載頁面", "Open Download Page"),
+                    tr(lang, "取消", "取消", "Cancel"),
                     parent=self._panel,
                 )
                 if opened:
@@ -631,27 +871,18 @@ class AiLimitTray:
                     webbrowser.open(page)
                 return
             confirmed = show_alert(
-                tr(lang, "发现新版本", "New Version Available"),
+                tr(lang, "发现新版本", "發現新版本", "New Version Available"),
                 tr(lang,
-                   f"<p style='font-size: 12pt; font-weight: 600; color: palette(text); margin: 0 0 10px 0;'>"
-                   f"{__version__}&nbsp;&nbsp;→&nbsp;&nbsp;{latest}</p>"
-                   "<p>下载并验证完成后，AI Limit 会退出并打开标准安装向导。</p>"
-                   "<p><b style='color: palette(text);'>安装前安全校验</b><br>"
-                   "安装包必须通过 AI Limit 的 Ed25519 发布签名验证。Windows 可能另行显示"
-                   "“未知发布者”或 SmartScreen 提示，也可能不显示。</p>",
-                   f"<p style='font-size: 12pt; font-weight: 600; color: palette(text); margin: 0 0 10px 0;'>"
-                   f"{__version__}&nbsp;&nbsp;→&nbsp;&nbsp;{latest}</p>"
-                   "<p>After download and verification, AI Limit will quit and open the standard setup wizard.</p>"
-                   "<p><b style='color: palette(text);'>Security check before installation</b><br>"
-                   "The installer must pass AI Limit's Ed25519 release-signature verification. Windows may "
-                   "separately show an Unknown Publisher or SmartScreen warning, or it may show neither.</p>"),
-                tr(lang, "下载并安装", "Download and Install"),
-                tr(lang, "取消", "Cancel"),
+                   "<p style='font-size: 12pt; font-weight: 600; color: palette(text); margin: 0 0 10px 0;'>{__version__}&nbsp;&nbsp;→&nbsp;&nbsp;{latest}</p><p>下载并验证完成后，AI Limit 会退出并打开标准安装向导。</p><p><b style='color: palette(text);'>安装前安全校验</b><br>安装包必须通过 AI Limit 的 Ed25519 发布签名验证。Windows 可能另行显示“未知发布者”或 SmartScreen 提示，也可能不显示。</p>",
+                   "<p style='font-size: 12pt; font-weight: 600; color: palette(text); margin: 0 0 10px 0;'>{__version__}&nbsp;&nbsp;→&nbsp;&nbsp;{latest}</p><p>下載並驗證完成後，AI Limit 會退出並開啟標準安裝嚮導。</p><p><b style='color: palette(text);'>安裝前安全校驗</b><br>安裝包必須通過 AI Limit 的 Ed25519 發佈簽名驗證。Windows 可能另行顯示「未知發佈者」或 SmartScreen 提示，也可能不顯示。</p>",
+                   "<p style='font-size: 12pt; font-weight: 600; color: palette(text); margin: 0 0 10px 0;'>{__version__}&nbsp;&nbsp;→&nbsp;&nbsp;{latest}</p><p>After download and verification, AI Limit will quit and open the standard setup wizard.</p><p><b style='color: palette(text);'>Security check before installation</b><br>The installer must pass AI Limit's Ed25519 release-signature verification. Windows may separately show an Unknown Publisher or SmartScreen warning, or it may show neither.</p>", __version__=__version__, latest=latest),
+                tr(lang, "下载并安装", "下載並安裝", "Download and Install"),
+                tr(lang, "取消", "取消", "Cancel"),
                 parent=self._panel,
             )
             if confirmed:
                 self._check_update_action.setEnabled(False)
-                self._check_update_action.setText(tr(lang, "更新中…", "Updating…"))
+                self._check_update_action.setText(tr(lang, "更新中…", "更新中…", "Updating…"))
                 self._start_update_download(info)
         elif kind == "update_download":
             lang = self._lang()
@@ -673,14 +904,15 @@ class AiLimitTray:
                     self._app.quit()
                     return
             self._check_update_action.setEnabled(True)
-            self._check_update_action.setText(tr(lang, "检查更新", "Check for Updates"))
+            self._check_update_action.setText(tr(lang, "检查更新", "檢查更新", "Check for Updates"))
             detail = payload.get("detail", "")
             opened = show_alert(
-                tr(lang, "更新失败", "Update Failed"),
-                tr(lang, f"自动更新未完成（{detail}）。是否打开下载页手动安装？",
-                         f"Automatic update did not complete ({detail}). Open the download page to install manually?"),
-                tr(lang, "打开下载页", "Open Download Page"),
-                tr(lang, "取消", "Cancel"),
+                tr(lang, "更新失败", "更新失敗", "Update Failed"),
+                tr(lang, "自动更新未完成（{detail}）。是否打开下载页手动安装？",
+                         "自動更新未完成（{detail}）。是否開啟下載頁手動安裝？",
+                         "Automatic update did not complete ({detail}). Open the download page to install manually?", detail=detail),
+                tr(lang, "打开下载页", "開啟下載頁面", "Open Download Page"),
+                tr(lang, "取消", "取消", "Cancel"),
                 parent=self._panel,
             )
             if opened:
@@ -722,6 +954,8 @@ class AiLimitTray:
     def _render(self):
         lang = self._lang()
         mode = self._state.get("global", "5h")
+        style = self._state.get("bar_style", "both")
+        bar_services = self._state.get("bar_services") or ("claude", "codex")
         dark = is_dark_taskbar()
         self._last_dark_taskbar = dark
         claude = self._claude or {}
@@ -754,29 +988,48 @@ class AiLimitTray:
 
         if "error" in claude:
             warning = _error_icon_is_warning(claude)
-            self._claude_icon.setIcon(render_service_pixmap(None, warning, dark, "claude", size))
+            self._claude_icon.setIcon(render_service_pixmap(None, warning, dark, "claude", size, style))
             self._claude_icon.setToolTip(f"Claude Code — {claude['error']}")
-            self._claude_detail_action.setText(f"Claude Code ⚠ {claude['error']}")
+            marker = "⚠" if warning else "—"
+            detail = "Claude Code"
+            if "claude" in bar_services or not claude.get("account_warning"):
+                detail += f" {marker} {claude['error']}"
+            self._claude_detail_action.setText(detail)
         elif claude:
             pct = claude["5h_left"] if mode == "5h" else claude["7d_left"]
             reset = (fetchers.fmt_reset_iso(claude["5h_reset"], lang) if mode == "5h"
                      else fetchers.fmt_reset_iso(claude["7d_reset"], lang))
             plan = fetchers._fmt_plan(claude.get("plan"), lang)
-            self._claude_icon.setIcon(render_service_pixmap(pct, False, dark, "claude", size))
-            tip = f"Claude Code{plan}  {mode}: {pct}%  {tr(lang, '重置', 'reset')} {reset}"
+            self._claude_icon.setIcon(render_service_pixmap(pct, False, dark, "claude", size, style))
+            if pct is None:
+                tip = f"Claude Code{plan}  {mode}: " + tr(
+                    lang, "当前未提供", "目前尚未提供", "Currently unavailable")
+            else:
+                tip = f"Claude Code{plan}  {mode}: {pct}%  {tr(lang, '重置', '重置', 'reset')} {reset}"
             self._claude_icon.setToolTip(tip)
             self._claude_detail_action.setText(tip)
+        else:
+            self._claude_icon.setIcon(render_placeholder_pixmap(size))
+            self._claude_icon.setToolTip("Claude Code …")
+            self._claude_detail_action.setText("Claude Code …")
 
         if "error" in codex:
             warning = _error_icon_is_warning(codex)
-            self._codex_icon.setIcon(render_service_pixmap(None, warning, dark, "codex", size))
+            self._codex_icon.setIcon(render_service_pixmap(None, warning, dark, "codex", size, style))
             self._codex_icon.setToolTip(f"Codex — {codex['error']}")
-            self._codex_detail_action.setText(f"Codex ⚠ {codex['error']}")
+            detail = "Codex"
+            if "codex" in bar_services or not codex.get("account_warning"):
+                detail += f" ⚠ {codex['error']}"
+            self._codex_detail_action.setText(detail)
         elif codex:
             pct, tip = _codex_tray_display(codex, mode, lang)
-            self._codex_icon.setIcon(render_service_pixmap(pct, False, dark, "codex", size))
+            self._codex_icon.setIcon(render_service_pixmap(pct, False, dark, "codex", size, style))
             self._codex_icon.setToolTip(tip)
             self._codex_detail_action.setText(tip)
+        else:
+            self._codex_icon.setIcon(render_placeholder_pixmap(size))
+            self._codex_icon.setToolTip("Codex …")
+            self._codex_detail_action.setText("Codex …")
 
 
 def main():

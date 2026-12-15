@@ -5,19 +5,24 @@
 """
 import datetime
 import json
+import os
 import pathlib
+import threading
 
 import usage
 
-_STATE_PATH   = pathlib.Path.home() / ".ai-limit-menubar.json"
-_CACHE_PATH   = pathlib.Path.home() / ".ai-limit-menubar-cache.json"
-_HISTORY_PATH = pathlib.Path.home() / ".ai-limit-menubar-history.jsonl"
+_STATE_PATH   = pathlib.Path(os.environ.get("AI_LIMIT_STATE_PATH") or pathlib.Path.home() / ".ai-limit-menubar.json")
+_CACHE_PATH   = pathlib.Path(os.environ.get("AI_LIMIT_CACHE_PATH") or pathlib.Path.home() / ".ai-limit-menubar-cache.json")
+_HISTORY_PATH = pathlib.Path(os.environ.get("AI_LIMIT_HISTORY_PATH") or pathlib.Path.home() / ".ai-limit-menubar-history.jsonl")
 _CACHE_TTL    = 55
 _HISTORY_RETENTION_SEC = 2 * 60 * 60
 
 _DISPLAY_MODES = ("5h", "7d")
 _BAR_STYLES    = ("both", "number", "battery")
-_LANGS         = ("zh", "en", "auto")
+_LANGS         = ("zh", *usage._i18n.LANGS, "auto")
+# 保留旧值 "zh" 是为了兼容改造前写入的偏好文件（那时只有二态）；新版本
+# 一律写 "zh-Hans"/"zh-Hant"，读到旧的 "zh" 由调用方（ai-limit-tray.py 的
+# _lang()）自己迁移成 "zh-Hans"，这里只负责别把它当非法值丢掉。
 _SERVICES      = ("claude", "codex")
 _REFRESH_MINS  = (1, 2, 3, 4, 5)
 
@@ -33,7 +38,15 @@ _MANAGED_KEYS = {
     "global", "display_windows", "lang", "bar_services", "panel_services",
     "bar_style", "refresh_min", "claude_status_components",
     "codex_status_components", "oauth_retry_until",
+    "mail_from", "mail_to", "mail_auth_code_saved", "models_seen",
+    "mail_pending_early_refresh",
+    *(f"mail_notify_{svc}{suffix}"
+      for svc in ("claude", "codex")
+      for suffix in ("", "_early_refresh", "_components")),
 }
+
+# 保存 save_state 时的串行化：邮件通知线程（提前刷新待发队列）和主线程都会写这份文件。
+_SAVE_LOCK = threading.Lock()
 
 
 def load_state() -> dict:
@@ -47,6 +60,15 @@ def load_state() -> dict:
         "refresh_min": 1,
         "claude_status_components": list(CLAUDE_STATUS_DEFAULT),
         "codex_status_components": list(CODEX_STATUS_DEFAULT),
+        # 邮件通知（对齐 macOS）。授权码不存这里，存 Windows 凭据管理器（usage.mail_*）。
+        # 邮件监控的状态组件存内部稳定 key（ADR 0011），不存官方名称。
+        "mail_from": "", "mail_to": "", "mail_auth_code_saved": False,
+        "mail_notify_claude": False, "mail_notify_codex": False,
+        "mail_notify_claude_early_refresh": False,
+        "mail_notify_codex_early_refresh": False,
+        "mail_pending_early_refresh": [],
+        "firefox_paid_profiles": {},
+        "models_seen": [],
     }
     needs_writeback = False
     try:
@@ -96,6 +118,40 @@ def load_state() -> dict:
                     valid_keys = {k for k, _c, _n in usage.status_channels(service)}
                     if any(item not in valid_keys for item in stored):
                         needs_writeback = True
+            for field in ("mail_from", "mail_to"):
+                if isinstance(raw.get(field), str):
+                    state[field] = raw[field]
+            paid = raw.get("firefox_paid_profiles")
+            state["firefox_paid_profiles"] = (
+                {service: paid[service] for service in _SERVICES
+                 if isinstance(paid.get(service), str)} if isinstance(paid, dict) else {}
+            )
+            for service in _SERVICES:
+                for suffix in ("profile", "profile_label"):
+                    field = f"firefox_{service}_{suffix}"
+                    if not isinstance(state.get(field), str):
+                        state[field] = ""
+            for field in ("mail_auth_code_saved",
+                          *(f"mail_notify_{svc}{suffix}"
+                            for svc in _SERVICES for suffix in ("", "_early_refresh"))):
+                if isinstance(raw.get(field), bool):
+                    state[field] = raw[field]
+            for service in _SERVICES:
+                ckey = f"mail_notify_{service}_components"
+                stored = raw.get(ckey)
+                if isinstance(stored, list):
+                    state[ckey] = usage.normalize_status_selection(service, stored)
+                else:
+                    # 没单独配置过邮件监控范围时沿用状态圆点的勾选（与 macOS 一致）。
+                    state[ckey] = list(state[f"{service}_status_components"])
+            if isinstance(raw.get("models_seen"), list):
+                state["models_seen"] = [x for x in raw["models_seen"] if isinstance(x, str)][-200:]
+            pending = raw.get("mail_pending_early_refresh")
+            if isinstance(pending, list):
+                state["mail_pending_early_refresh"] = [
+                    e for e in pending
+                    if isinstance(e, dict) and e.get("service") in _SERVICES
+                    and isinstance(e.get("event_id"), str)]
             retry_until = raw.get("oauth_retry_until")
             if isinstance(retry_until, dict):
                 state["oauth_retry_until"] = {
@@ -105,6 +161,10 @@ def load_state() -> dict:
                 }
     except Exception:
         pass
+    for service in _SERVICES:
+        # 读不到文件（首次运行）或解析失败时也要有邮件监控范围的默认值。
+        state.setdefault(f"mail_notify_{service}_components",
+                         list(state[f"{service}_status_components"]))
     if needs_writeback:
         # 迁移是幂等的：把规范化后的内部 key 一次性写回磁盘，之后再 load 就不再触发。
         save_state(state)
@@ -112,13 +172,16 @@ def load_state() -> dict:
 
 
 def save_state(state: dict) -> None:
-    try:
-        _STATE_PATH.write_text(
-            json.dumps(state, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
-        )
-    except Exception:
-        pass
+    with _SAVE_LOCK:
+        try:
+            pending = _STATE_PATH.with_name(_STATE_PATH.name + ".tmp")
+            pending.write_text(
+                json.dumps(state, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            pending.replace(_STATE_PATH)
+        except OSError:
+            pass
 
 
 def load_cache():

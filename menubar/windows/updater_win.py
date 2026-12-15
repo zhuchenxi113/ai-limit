@@ -1,8 +1,7 @@
 """Windows 半自动更新：检查 Release → 下载 setup.exe → 校验安装包 → 交给
 Windows Shell 以可见方式启动 → 主进程退出 → 新版本核对 pending marker。
 
-设计基线复用私仓 docs/adr/0004-in-app-auto-update.md 的决策（点击触发、
-失败写 marker）。Windows 安装包必须先通过应用内置公钥的 Ed25519 独立签名；
+点击触发更新，失败时记录 marker。Windows 安装包必须先通过应用内置公钥的 Ed25519 独立签名；
 随后再检查 Authenticode 和 PE 文件版本。未签名不等于签名损坏：前者可在
 Ed25519 通过后继续，后者必须拒绝。安装包不静默执行；启动前仍写入 Mark of
 the Web（互联网来源标记），但 SmartScreen 是否弹窗只由系统决定，不承担
@@ -30,12 +29,17 @@ _RELEASE_FEED_OVERRIDE = os.environ.get("AI_LIMIT_RELEASE_FEED_OVERRIDE")
 
 # v0.3.26 起正式 Windows 资产带平台名。旧名 fallback 原本是为了兼容
 # v0.3.25 更新器（它精确查找 ai-limit-<version>-setup.exe）；v0.3.27 起
-# 已不再发布旧名资产（见 AI_CONTEXT.md 约束 12），这里的 fallback 分支
+# 已不再发布旧名资产，这里的 fallback 分支
 # 对新发布的 Release 永远不会命中，只是无害保留，不代表旧名资产还在发。
 _SETUP_ASSET_RE = re.compile(r"^ai-limit-windows-.*-setup\.exe$")
 _LEGACY_SETUP_ASSET_RE = re.compile(r"^ai-limit-.*-setup\.exe$")
 
-_UPDATE_PENDING_MARKER = pathlib.Path.home() / ".ai-limit-update-pending.json"
+_state_override = os.environ.get("AI_LIMIT_STATE_PATH")
+_UPDATE_PENDING_MARKER = (
+    pathlib.Path(_state_override + ".update-pending.json")
+    if _state_override
+    else pathlib.Path.home() / ".ai-limit-update-pending.json"
+)
 _MAX_DOWNLOAD_BYTES = 500 * 1024 * 1024
 _MAX_SIGNATURE_BYTES = 16 * 1024
 

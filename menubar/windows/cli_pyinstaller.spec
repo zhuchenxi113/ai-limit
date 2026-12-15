@@ -29,6 +29,9 @@ a = Analysis(
         "win32api",
         "win32timezone",
         "browser_cookie3",
+        "keyring.backends.Windows",
+        "win32ctypes.pywin32.win32cred",
+        "win32ctypes.pywin32.pywintypes",
         *[f"ai_limit_i18n.locales.{locale.stem}"
           for locale in sorted((_REPO / "ai_limit_i18n/locales").glob("[a-z][a-z].py"))],
     ],

@@ -2,7 +2,7 @@
 
 Windows 任务栏图标是纯位图（不像 macOS 状态栏那样能放任意宽度的富文本），
 一个图标位显示不下"Claude 68%  CodeX 99%"这种并排文字，所以每个服务
-（Claude / Codex）各用一个独立的 QSystemTrayIcon。图标使用电池框内数字，
+（Claude / Codex）各用一个独立的 Win32 托盘图标。默认显示电池框内数字，
 内部色块从左到右填满剩余额度；Claude 固定品牌橙色，Codex 随任务栏深浅切换白/深灰。
 百分号和完整标签文字放 tooltip 里（hover 时看）。正常额度只通过填充宽度
 表达消耗量：Claude 始终使用品牌橙色，Codex 始终使用任务栏适配的黑/白，
@@ -12,8 +12,8 @@ Windows 任务栏图标是纯位图（不像 macOS 状态栏那样能放任意�
 devicePixelRatio=2.0" 画一张图再让 Qt 缩放到系统实际需要的尺寸。这里的
 "2.0" 是瞎猜的，跟这台机器真实的缩放比例（125%，即 devicePixelRatio=1.25）
 对不上——Qt 因此以为这张图代表"32 个逻辑像素"，而 Windows 任务栏小图标的
-真实逻辑尺寸是 16（`GetSystemMetrics(SM_CXSMICON)` 查证，见
-`docs/reference/lessons.md`），相当于图标被当成两倍尺寸画、显示时又被
+真实逻辑尺寸是 16（`GetSystemMetrics(SM_CXSMICON)` 查证），
+相当于图标被当成两倍尺寸画、显示时又被
 硬缩小一半，文字/图形细节全糊掉，肉眼看是一团模糊的方块，数字完全认不出。
 
 第一次修复（不够）：改成给 16/20/24/32/40/48 六档"看起来覆盖 100%-300%
@@ -74,7 +74,7 @@ def _filled_text_color(service: str, fill_color: QColor,
 
 def _paint_battery(painter: QPainter, size: int, pct, err: bool,
                    fg: QColor, error_fill: QColor, outside_text: QColor,
-                   service: str, font_weight: QFont.Weight):
+                   service: str, font_weight: QFont.Weight, *, show_number: bool):
     """在 [0,0,size,size] 画布上，按这个 size 的原生比例画电池条+数字。
     所有尺寸都是 size 的比例，不是固定像素值，保证不同 size 调用画出来的
     是同一个设计在不同分辨率下的原生渲染，不是互相缩放的结果。
@@ -128,6 +128,8 @@ def _paint_battery(painter: QPainter, size: int, pct, err: bool,
         painter.setBrush(fill_color)
         painter.drawRoundedRect(fill_rect, size * 0.045, size * 0.045)
 
+    if not show_number:
+        return
     painter.setPen(outside_text)
     label = "!" if err else ("?" if pct is None else str(pct))
     font = QFont("Segoe UI", weight=font_weight)
@@ -159,8 +161,8 @@ def _paint_battery(painter: QPainter, size: int, pct, err: bool,
 
 
 def render_service_pixmap(pct: int | None, err: bool, dark_mode: bool,
-                          service: str, size: int) -> QPixmap:
-    """单个服务的托盘图标：电池框 + 整块剩余额度填充 + 居中数字。
+                          service: str, size: int, style: str = "both") -> QPixmap:
+    """按样式为单个服务绘制居中数字、电池或两者的组合。
     err=True 时画一个 "!" 占位；pct=None 时画 "?" 占位（数据还没到/该档暂无）。
     size 必须是调用方已经用原生 API（GetSystemMetrics(SM_CXSMICON)）算好的
     目标物理像素边长，这里只按这一个尺寸原生作画，不做任何缩放/插值。
@@ -175,10 +177,18 @@ def render_service_pixmap(pct: int | None, err: bool, dark_mode: bool,
     px.fill(Qt.GlobalColor.transparent)
     painter = QPainter(px)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    _paint_battery(
-        painter, size, pct, err, fg, error_fill, outside_text, service,
-        font_weight
-    )
+    if style == "number" and not err:
+        label = "?" if pct is None else str(pct)
+        font = QFont("Segoe UI", weight=font_weight)
+        font.setPixelSize(max(7, round(size * (0.73 if len(label) <= 2 else 0.51))))
+        painter.setFont(font)
+        painter.setPen(outside_text)
+        painter.drawText(QRectF(0, 0, size, size), Qt.AlignmentFlag.AlignCenter, label)
+    else:
+        _paint_battery(
+            painter, size, pct, err, fg, error_fill, outside_text, service, font_weight,
+            show_number=style != "battery" or err,
+        )
     painter.end()
     return px
 

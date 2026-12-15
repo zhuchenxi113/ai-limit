@@ -276,6 +276,8 @@ class WindowsUpdaterTests(unittest.TestCase):
         module = load_tray_module("ai_limit_tray_updater_success_test")
         tray = module.AiLimitTray.__new__(module.AiLimitTray)
         tray._pending_lock = __import__("threading").Lock()
+        tray._models = mock.Mock()
+        tray._models.take_result.return_value = False
         tray._pending = [("update_download", {
             "ok": True,
             "setup_path": "C:/Temp/update.exe",
@@ -302,6 +304,8 @@ class WindowsUpdaterTests(unittest.TestCase):
         module = load_tray_module("ai_limit_tray_updater_failure_test")
         tray = module.AiLimitTray.__new__(module.AiLimitTray)
         tray._pending_lock = __import__("threading").Lock()
+        tray._models = mock.Mock()
+        tray._models.take_result.return_value = False
         tray._pending = [("update_download", {
             "ok": True,
             "setup_path": "C:/Temp/update.exe",

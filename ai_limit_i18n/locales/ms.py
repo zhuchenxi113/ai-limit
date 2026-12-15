@@ -8,6 +8,14 @@ NAME = 'Bahasa Melayu'
 WEEKDAYS = ('Isn', 'Sel', 'Rab', 'Kha', 'Jum', 'Sab', 'Ahd')  # 周一..周日
 
 STRINGS: dict[str, str] = {
+    "Codex usage": "Penggunaan Codex",
+    "Could not save the auth code to Windows Credential Manager: {err}": "Gagal menyimpan kod kebenaran ke Pengurus Kredensial Windows: {err}",
+    "Sending…": "Menghantar…",
+    "The auth code is stored in Windows Credential Manager, never in the config file.": "Kod kebenaran disimpan dalam Pengurus Kredensial Windows, tidak pernah dalam fail konfigurasi.",
+    "{service} components to monitor (select at least one)": "{service}: komponen yang dipantau (pilih sekurang-kurangnya satu)",
+    "No saved auth code could be read; please enter it again.": "Kod kebenaran yang disimpan tidak dapat dibaca. Sila masukkan semula.",
+    "Open in Firefox": "Buka dalam Firefox",
+    "Open in default browser": "Buka dalam pelayar lalai",
     # 命令行子命令
     "No signed-in accounts found.": "Tiada akaun yang telah mendaftar masuk ditemui.",
     "Latest model prices unavailable.": "Harga model terkini tidak tersedia.",
