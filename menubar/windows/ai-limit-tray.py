@@ -48,6 +48,7 @@ from usage_panel import UsagePanel
 from mail_notify import MailNotifier
 from mail_dialog import show_mail_settings
 import models_entry
+from guard_dialog import GuardController
 from single_instance_win import acquire_single_instance, release_single_instance
 
 _SYSTEM_LANG = detect_system_lang()
@@ -123,6 +124,7 @@ class AiLimitTray:
         self._claude_icon.setToolTip("Claude Code")
         self._codex_icon.setToolTip("Codex")
 
+        self._guard = GuardController(self._lang)
         self._menu = QMenu()
         self._build_menu()
         self._claude_icon.setContextMenu(self._menu)
@@ -311,6 +313,7 @@ class AiLimitTray:
 
         mail_act = m.addAction(tr(lang, "邮件通知", "郵件通知", "Mail Notification"))
         mail_act.triggered.connect(self._open_mail_settings)
+        self._guard.add_menu(m)
 
         refresh_menu = m.addMenu(tr(lang, "刷新频率", "重新整理間隔", "Refresh Interval"))
         refresh_group = QActionGroup(refresh_menu)

@@ -2,6 +2,12 @@
 
 All notable user-facing changes to AI Limit are documented here.
 
+## 0.3.41
+
+- Windows adds a tray dialog for direct connection protection, status warnings and repair of missing rules. Protection remains off by default.
+- In-place upgrades retain active rules. The uninstaller requests permission to remove them.
+- Windows setup removes obsolete Qt libraries that could prevent the upgraded tray app from opening.
+
 ## 0.3.40
 
 - Windows adds Firefox profile selection, configurable tray icons, mail notifications, model pricing and additional interface languages.

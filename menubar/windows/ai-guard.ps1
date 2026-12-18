@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory, Position=0)][ValidateSet('enable','disable','status')][string]$Action,
+    [Parameter(Mandatory, Position=0)][ValidateSet('enable','disable','status','discover','repair','apply')][string]$Action,
     [ValidateSet('Anthropic','Cloudflare','Google','GitHub')][string[]]$Service,
     [string[]]$UplinkAlias,
     [string]$TunnelAlias = 'Meta',
@@ -217,6 +217,18 @@ function Get-Drift($State, $Routes) {
     if ($State.ClientMode -ne 'native' -and !(Test-RunningWslMode $State.ClientMode)) { 'wsl_mode_unconfirmed_or_changed' }
 }
 
+function Show-GuardAdapters {
+    $defaults = @(Get-NetRoute -PolicyStore ActiveStore | Where-Object DestinationPrefix -in '0.0.0.0/0','::/0')
+    $addresses = @(Get-NetIPAddress | Where-Object { !$_.SkipAsSource -and !([ipaddress]$_.IPAddress).IsIPv6LinkLocal })
+    $items = foreach ($nic in Get-NetAdapter | Where-Object Status -eq 'Up') {
+        $prefixes = foreach ($entry in $addresses | Where-Object InterfaceIndex -eq $nic.ifIndex) {
+            "$($entry.IPAddress)/$($entry.PrefixLength)"
+        }
+        @{Name=$nic.Name; Default=($nic.ifIndex -in $defaults.InterfaceIndex); Prefixes=@($prefixes)}
+    }
+    @{Adapters=@($items)} | ConvertTo-Json -Depth 5
+}
+
 function Show-GuardStatus($State) {
     $stored = @(Get-GuardRules PersistentStore | Select-Object -ExpandProperty Name)
     $effective = @(Get-GuardRules ActiveStore | Where-Object {
@@ -238,6 +250,8 @@ function Show-GuardStatus($State) {
     }
     [pscustomobject]@{
         Status = $result; ClientMode = $State.ClientMode; Services = $State.Services
+        Tunnel = $State.TunnelAlias; Uplinks = @($State.Uplinks | ForEach-Object { $_.Name })
+        Prefixes = @($State.WslUplinkPrefix)
         StoredRules = $stored; ActiveRules = $effective; Issues = $issues
     } | ConvertTo-Json -Depth 5
     if ($result -eq 'degraded') { if ($GuardRoot) { $global:GuardExit = 2 } else { exit 2 } }
@@ -255,13 +269,14 @@ function New-GuardState {
     $adapters = @(Get-NetAdapter -IncludeHidden)
     $uplinks = @(foreach ($alias in ($UplinkAlias | Sort-Object -Unique)) {
         $adapter = $adapters | Where-Object Name -EQ $alias
-        if (!$adapter -or $alias -eq $TunnelAlias) { throw "Invalid uplink: $alias" }
+        if (!$adapter -or $alias -eq $TunnelAlias -or $alias -match '[*?\[\]]') { throw "Invalid uplink: $alias" }
         @{Name = $adapter.Name; Id = [string]$adapter.InterfaceGuid}
     })
     $tunnel = $adapters | Where-Object { $_.Name -eq $TunnelAlias -and $_.Status -eq 'Up' }
-    if (!$tunnel) { throw 'The tunnel adapter must be up when enabling.' }
+    if (!$tunnel -or $TunnelAlias -match '[*?\[\]]') { throw 'The tunnel adapter must be up when enabling.' }
     $groups = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'ai-guard-networks.json') | ConvertFrom-Json
     $ranges = @(foreach ($group in $Service) { $groups.$group }) | Sort-Object -Unique
+    if (!$ranges) { throw 'No target networks.' }
     @{
         Phase = 'installing'; Services = @($Service | Sort-Object -Unique); Ranges = @($ranges)
         TunnelId = [string]$tunnel.InterfaceGuid; TunnelAlias = $TunnelAlias
@@ -292,11 +307,82 @@ function Get-NatRoutes($State, $Existing) {
     }
 }
 
+function Add-NativeBlock($state) {
+    New-NetFirewallRule -Name $nativeRule -DisplayName 'AI Limit Guard (Windows)' -PolicyStore PersistentStore `
+        -Direction Outbound -Action Block -InterfaceAlias @($state.Uplinks.Name) -RemoteAddress $state.Ranges -Profile Any | Out-Null
+}
+function Add-MirroredBlock($state) {
+    New-NetFirewallHyperVRule -Name $wslRule -DisplayName 'AI Limit Guard (WSL mirrored)' -PolicyStore PersistentStore `
+        -Direction Outbound -Action Block -VMCreatorId $wslCreator -LocalAddresses $state.WslUplinkPrefix -RemoteAddresses $state.Ranges | Out-Null
+}
+
+function Install-Guard($state) {
+    $ClientMode = $state.ClientMode
+    Save-GuardState $state
+    try {
+        Add-NativeBlock $state
+        if ($ClientMode -eq 'mirrored') {
+            foreach ($distribution in $state.Distributions) {
+                $index = Resolve-GuardTunnel $state $distribution
+                if ($index -ne $state.LinuxIndex) { throw 'Inconsistent mirrored interfaces.' }
+                Invoke-GuardLinux $state $distribution install (Get-TunnelAddresses $state $distribution) | Out-Null
+                if ((Invoke-GuardLinux $state $distribution busy 0) -eq 'absent') {
+                    Invoke-GuardLinux $state $distribution create $index | Out-Null
+                }
+                if ((Invoke-GuardLinux $state $distribution count $index) -notmatch '^\d+$') { throw 'WSL guard verification failed.' }
+            }
+            Add-MirroredBlock $state
+        }
+        foreach ($route in $state.Routes) {
+            New-NetRoute -DestinationPrefix $route.Prefix -InterfaceIndex $route.Index -NextHop $route.Hop `
+                -RouteMetric $route.Metric -PolicyStore ActiveStore | Out-Null
+        }
+        $active = @(Get-GuardRules ActiveStore | Where-Object {
+            $_.Enabled -eq 'True' -and $_.Action -eq 'Block' -and $_.Direction -eq 'Outbound'
+        } | Select-Object -ExpandProperty Name)
+        if ($nativeRule -notin $active -or ($ClientMode -eq 'mirrored' -and $wslRule -notin $active)) {
+            throw 'The requested rules did not appear in the active policy.'
+        }
+        $issues = @(Get-Drift $state @(Get-NetRoute -PolicyStore ActiveStore))
+        if ($issues.Count) { throw ($issues -join ', ') }
+        $state.Phase = 'installed'
+        Save-GuardState $state
+    } catch {
+        $failure = $_
+        $state.Phase = 'incomplete'
+        try { Clear-Guard $state } catch { throw "$failure Cleanup failed: $_. Run disable again." }
+        throw $failure
+    }
+}
+
+function Repair-Guard($state) {
+    if ($state.Phase -ne 'installed') { throw 'No complete policy to repair.' }
+    $routes = @(Get-NetRoute -PolicyStore ActiveStore)
+    $problems = @(Get-Drift $state $routes | Where-Object { $_ -notmatch '^route_missing:' })
+    if ($problems.Count) { throw ($problems -join ', ') }
+    $stored = @(Get-GuardRules PersistentStore | Select-Object -ExpandProperty Name)
+    if ($nativeRule -notin $stored) { Add-NativeBlock $state }
+    if ($state.ClientMode -eq 'mirrored' -and $wslRule -notin $stored) { Add-MirroredBlock $state }
+    if ($state.ClientMode -ne 'nat') { return }
+    # Restore only recorded routes. Never take over a route owned by another app.
+    $others = @($routes | Where-Object { $r = $_; !($state.Routes | Where-Object { Find-JournalRoute @($r) $_ }) })
+    $expected = @(Get-NatRoutes $state $others)
+    foreach ($entry in $state.Routes) {
+        if (!(Find-JournalRoute $routes $entry)) {
+            if (!($expected | Where-Object { $_.Prefix -eq $entry.Prefix -and $_.Index -eq $entry.Index -and $_.Hop -eq $entry.Hop -and $_.Metric -eq $entry.Metric })) {
+                throw 'Tunnel route changed. Review the selected interfaces.'
+            }
+            New-NetRoute -DestinationPrefix $entry.Prefix -InterfaceIndex $entry.Index -NextHop $entry.Hop -RouteMetric $entry.Metric -PolicyStore ActiveStore | Out-Null
+        }
+    }
+}
+
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
     [Security.Principal.WindowsBuiltInRole]::Administrator)
 if (![Environment]::Is64BitProcess) { throw 'Run this command in 64-bit PowerShell.' }
-if ($Action -ne 'status' -and !$isAdmin) { throw 'Run this command from an elevated PowerShell session.' }
+if ($Action -notin 'status','discover' -and !$isAdmin) { throw 'Run this command from an elevated PowerShell session.' }
 
+if ($Action -eq 'discover') { Show-GuardAdapters; return }
 $lock = [Threading.Mutex]::new($false, 'Global\AILimitGuard-6c70a96e')
 $locked = $false
 try {
@@ -307,8 +393,15 @@ try {
     switch ($Action) {
         'status' { Show-GuardStatus $state }
         'disable' { Clear-Guard $state; Show-GuardStatus $null }
-        'enable' {
-            if ($state -or @(Get-GuardRules PersistentStore).Count) { throw 'Disable the previous policy before enabling a new one.' }
+        'repair' {
+            Repair-Guard $state
+            Show-GuardStatus $state
+        }
+        { $_ -in 'apply','enable' } {
+            $previous = $state
+            if ($previous) {
+                if ($Action -ne 'apply' -or $previous.Phase -ne 'installed') { throw 'Disable the previous policy before enabling a new one.' }
+            } elseif (@(Get-GuardRules PersistentStore).Count) { throw 'Untracked guard rules.' }
             $state = New-GuardState
             if ($ClientMode -eq 'mirrored') {
                 $state.LinuxTable = 'ailimit_guard_' + [guid]::NewGuid().ToString('N')
@@ -318,43 +411,19 @@ try {
             $routes = @(Get-NetRoute -PolicyStore ActiveStore)
             $issues = @(Get-Drift $state $routes)
             if ($issues.Count) { throw ($issues -join ', ') }
-            if ($ClientMode -eq 'nat') { $state.Routes = @(Get-NatRoutes $state $routes) }
-            Save-GuardState $state
+            if ($previous) {
+                Clear-Guard $previous
+            }
             try {
-                New-NetFirewallRule -Name $nativeRule -DisplayName 'AI Limit Guard (Windows)' -PolicyStore PersistentStore `
-                    -Direction Outbound -Action Block -InterfaceAlias @($state.Uplinks.Name) -RemoteAddress $state.Ranges -Profile Any | Out-Null
-                if ($ClientMode -eq 'mirrored') {
-                    foreach ($distribution in $state.Distributions) {
-                        $index = Resolve-GuardTunnel $state $distribution
-                        if ($index -ne $state.LinuxIndex) { throw 'Inconsistent mirrored interfaces.' }
-                        Invoke-GuardLinux $state $distribution install (Get-TunnelAddresses $state $distribution) | Out-Null
-                        if ((Invoke-GuardLinux $state $distribution busy 0) -eq 'absent') {
-                            Invoke-GuardLinux $state $distribution create $index | Out-Null
-                        }
-                        if ((Invoke-GuardLinux $state $distribution count $index) -notmatch '^\d+$') { throw 'WSL guard verification failed.' }
-                    }
-                    New-NetFirewallHyperVRule -Name $wslRule -DisplayName 'AI Limit Guard (WSL mirrored)' -PolicyStore PersistentStore `
-                        -Direction Outbound -Action Block -VMCreatorId $wslCreator -LocalAddresses $WslUplinkPrefix -RemoteAddresses $state.Ranges | Out-Null
-                }
-                foreach ($route in $state.Routes) {
-                    New-NetRoute -DestinationPrefix $route.Prefix -InterfaceIndex $route.Index -NextHop $route.Hop `
-                        -RouteMetric $route.Metric -PolicyStore ActiveStore | Out-Null
-                }
-                $active = @(Get-GuardRules ActiveStore | Where-Object {
-                    $_.Enabled -eq 'True' -and $_.Action -eq 'Block' -and $_.Direction -eq 'Outbound'
-                } | Select-Object -ExpandProperty Name)
-                if ($nativeRule -notin $active -or ($ClientMode -eq 'mirrored' -and $wslRule -notin $active)) {
-                    throw 'The requested rules did not appear in the active policy.'
-                }
-                $issues = @(Get-Drift $state @(Get-NetRoute -PolicyStore ActiveStore))
-                if ($issues.Count) { throw ($issues -join ', ') }
-                $state.Phase = 'installed'
-                Save-GuardState $state
+                if ($ClientMode -eq 'nat') { $state.Routes = @(Get-NatRoutes $state @(Get-NetRoute -PolicyStore ActiveStore)) }
+                Install-Guard $state
             } catch {
-                $failure = $_
-                $state.Phase = 'incomplete'
-                try { Clear-Guard $state } catch { throw "$failure Cleanup failed: $_. Run disable again." }
-                throw $failure
+                $reason = $_
+                if ($previous -and !(Get-GuardState)) {
+                    $previous.Phase = 'installing'
+                    Install-Guard $previous
+                }
+                throw $reason
             }
             Show-GuardStatus $state
         }

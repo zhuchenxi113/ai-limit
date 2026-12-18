@@ -91,7 +91,7 @@ bash make-dmg.sh
 
 The 0.3.40 source adds Firefox profile selection, mail alerts and model pricing. Use an app password from your mail provider. Windows Credential Manager stores it. Quit the tray app before running `ai-limit mail configure`.
 
-The Windows installer includes optional direct connection protection, disabled by default. Run `.\ai-guard.exe status` from the installation directory to inspect it. Enabling it changes firewall rules and can block other sites on shared networks. Mirrored WSL adds a boot command to running distributions and requires Python 3 and ip. Existing boot commands are not overwritten. Run `.\ai-guard.exe disable` as administrator before upgrading or uninstalling if enabled.
+Open AI Direct Connection Protection in the Windows tray menu to choose services, a tunnel and direct network adapters. Protection is off by default. Firewall rules may also block unrelated sites on shared networks. Mirrored WSL requires Python 3 and ip and adds a boot command to running distributions without overwriting existing commands. Upgrade in place to keep protection. Disable it before moving the installation. Uninstall requests permission to remove the rules.
 
 The Windows app shows Claude Code and Codex quota as two compact taskbar tray icons. Click either icon to open the shared detail panel.
 

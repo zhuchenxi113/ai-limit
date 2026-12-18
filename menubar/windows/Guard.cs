@@ -7,6 +7,7 @@ using System.Reflection;
 class Guard {
     static int Main(string[] args) {
         try {
+            if (Console.IsOutputRedirected) Console.OutputEncoding = new System.Text.UTF8Encoding(false);
             if (args.Length % 2 != 1)
                 throw new ArgumentException("ai-guard.exe enable|disable|status [-Option value ...]");
             using (var reader = new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("Guard")))

@@ -7,7 +7,7 @@
 ; "是不是同一个应用的升级安装"，改了会导致老版本卸载残留、新版本被当成
 ; 全新应用重复安装。
 
-#define AppVersion "0.3.40"
+#define AppVersion "0.3.41"
 #ifndef TrayBuildDir
   #define TrayBuildDir "dist\ai-limit-tray"
 #endif
@@ -73,6 +73,23 @@ english.GuardStillPresent=AI Limit may still have Windows guard rules. Run .\ai-
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: checkedonce
 Name: "autostart"; Description: "{cm:AutoStartProgram,AI Limit}"; GroupDescription: "{cm:AutoStartProgramGroupDescription}"; Flags: unchecked
 
+; 0.3.40 used a Conda Qt layout. The old top-level DLLs shadow the new
+; PySide6 wheel, and Python prefers version-tagged extensions over plain .pyd.
+#if FileExists(TrayBuildDir + "\_internal\PySide6\Qt6Core.dll") && FileExists(TrayBuildDir + "\_internal\PySide6\QtCore.pyd")
+[InstallDelete]
+Type: files; Name: "{app}\_internal\Qt6Core.dll"
+Type: files; Name: "{app}\_internal\Qt6Gui.dll"
+Type: files; Name: "{app}\_internal\Qt6Network.dll"
+Type: files; Name: "{app}\_internal\Qt6Pdf.dll"
+Type: files; Name: "{app}\_internal\Qt6Svg.dll"
+Type: files; Name: "{app}\_internal\Qt6Widgets.dll"
+Type: files; Name: "{app}\_internal\PySide6\QtCore.cp313-win_amd64.pyd"
+Type: files; Name: "{app}\_internal\PySide6\QtGui.cp313-win_amd64.pyd"
+Type: files; Name: "{app}\_internal\PySide6\QtNetwork.cp313-win_amd64.pyd"
+Type: files; Name: "{app}\_internal\PySide6\QtWidgets.cp313-win_amd64.pyd"
+Type: files; Name: "{app}\_internal\shiboken6\Shiboken.cp313-win_amd64.pyd"
+#endif
+
 [Files]
 Source: "{#TrayBuildDir}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 Source: "dist\ai-guard.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -102,9 +119,19 @@ var
 
 function InitializeUninstall: Boolean;
 begin
-  Result := not RegKeyExists(HKLM64, GuardSubkey);
-  if not Result then
-    SuppressibleMsgBox(ExpandConstant('{cm:GuardStillPresent}'), mbError, MB_OK, IDOK);
+  Result := True;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Code: Integer;
+begin
+  if (CurUninstallStep <> usUninstall) or not RegKeyExists(HKLM64, GuardSubkey) then
+    exit;
+  if not ShellExec('runas', ExpandConstant('{app}\ai-guard.exe'), 'disable',
+    ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code) or
+    (Code <> 0) or RegKeyExists(HKLM64, GuardSubkey) then
+    RaiseException(ExpandConstant('{cm:GuardStillPresent}'));
 end;
 
 function NormalizedPath(Path: String): String;
@@ -160,7 +187,8 @@ var
   OldExecutable: String;
 begin
   Result := '';
-  if RegKeyExists(HKLM64, GuardSubkey) then
+  if RegKeyExists(HKLM64, GuardSubkey) and
+     ((PreviousInstallDir = '') or IsRelocation) then
   begin
     Result := ExpandConstant('{cm:GuardStillPresent}');
     exit;
