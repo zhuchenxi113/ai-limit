@@ -34,6 +34,9 @@ OPTIONS = {
     # ai_limit_i18n：可选语言在 locales/ 下按需动态 import，必须整包带上
     "packages": ["rumps", "browser_cookie3", "Cryptodome", "keyring", "ai_limit_i18n"],
     "includes": ["usage"],
+    # usage.py imports menubar.windows only on Windows; collecting the namespace
+    # here recursively copies this build directory into the macOS app.
+    "excludes": ["menubar"],
     "resources": resources,
     "plist": {
         "LSUIElement": True,                          # 不在 Dock 显示
