@@ -91,6 +91,7 @@ class ClaudeSourceTests(unittest.TestCase):
         tray._models = module.models_entry.ModelsFeed()
         tray._accounts = {}
         tray._account_scans = set()
+        tray._guard = mock.Mock()
         tray._menu = module.QMenu()
         with mock.patch.object(module, "is_autostart_enabled", return_value=False):
             tray._build_menu()
@@ -130,6 +131,7 @@ class ClaudeSourceTests(unittest.TestCase):
         tray._accounts = {}
         tray._account_scans = set()
         tray._state["lang"] = "zh"
+        tray._guard = mock.Mock()
         tray._menu = module.QMenu()
         tray._check_for_updates = mock.Mock()
         with mock.patch.object(module, "is_autostart_enabled", return_value=False):
@@ -169,6 +171,7 @@ class ClaudeSourceTests(unittest.TestCase):
         tray._accounts = {}
         tray._account_scans = set()
         tray._state["lang"] = "en"
+        tray._guard = mock.Mock()
         tray._menu = module.QMenu()
         tray._check_for_updates = mock.Mock()
         with mock.patch.object(module, "is_autostart_enabled", return_value=False):
