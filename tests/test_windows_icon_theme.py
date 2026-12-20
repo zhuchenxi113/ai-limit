@@ -107,6 +107,14 @@ class TaskbarThemeTests(unittest.TestCase):
         self.assertFalse(tray._last_dark_taskbar)
         tray._render.assert_called_once_with()
 
+    def test_panel_theme_is_independent_of_taskbar(self):
+        tray_module = _load_tray_module()
+        tray = object.__new__(tray_module.AiLimitTray)
+        for theme, expected in (("auto", (False, True)), ("light", (False, False)),
+                                ("dark", (True, True))):
+            tray._state = {"panel_theme": theme}
+            self.assertEqual(tuple(tray._panel_dark(dark) for dark in (False, True)), expected)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -131,7 +131,7 @@ class AiLimitTray:
         self._codex_icon.setContextMenu(self._menu)
 
         self._last_dark_taskbar = is_dark_taskbar()
-        self._panel = UsagePanel(self, self._last_dark_taskbar)
+        self._panel = UsagePanel(self, self._panel_dark(self._last_dark_taskbar))
         self._menu.aboutToHide.connect(self._settings_menu_closed)
         self._claude_icon.activated.connect(
             lambda reason: self._toggle_panel(self._claude_icon, reason)
@@ -284,6 +284,20 @@ class AiLimitTray:
                 lambda checked, svc=service: self._toggle_service("panel_services", svc, checked)
             )
             self._panel_service_actions[service] = act
+
+        theme_menu = m.addMenu(tr(lang, "面板主题", "面板主題", "Panel theme"))
+        theme_group = QActionGroup(theme_menu)
+        theme_group.setExclusive(True)
+        for theme, label in (
+            ("auto", tr(lang, "跟随系统", "跟隨系統", "Follow system")),
+            ("light", tr(lang, "浅色", "淺色", "Light")),
+            ("dark", tr(lang, "深色", "深色", "Dark")),
+        ):
+            action = theme_menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(theme == self._state.get("panel_theme", "auto"))
+            theme_group.addAction(action)
+            action.triggered.connect(lambda checked, theme=theme: self._set_panel_theme(theme, checked))
 
         status_menu = m.addMenu(tr(lang, "服务状态", "服務狀態", "Service Status"))
         self._status_actions = {"claude": {}, "codex": {}}
@@ -468,6 +482,16 @@ class AiLimitTray:
     def _set_bar_style(self, style, checked):
         if checked:
             self._state["bar_style"] = style
+            state.save_state(self._state)
+            self._render()
+
+    def _panel_dark(self, taskbar_dark: bool) -> bool:
+        theme = self._state.get("panel_theme", "auto")
+        return taskbar_dark if theme == "auto" else theme == "dark"
+
+    def _set_panel_theme(self, theme, checked):
+        if checked:
+            self._state["panel_theme"] = theme
             state.save_state(self._state)
             self._render()
 
@@ -977,6 +1001,7 @@ class AiLimitTray:
         )
         self._refresh_status_labels()
 
+        self._panel.set_dark(self._panel_dark(dark))
         self._panel.set_data(
             self._claude,
             self._codex,

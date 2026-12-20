@@ -140,6 +140,7 @@ _REFRESH_SEC  = 60               # 兜底默认（= 1 分钟）
 _REFRESH_MINS = (1, 2, 3, 4, 5)  # 用户可选的刷新频率（分钟）
 _DISPLAY_MODES = ("5h", "7d")
 _BAR_STYLES    = ("both", "number", "battery")  # 菜单栏样式：数字+电池 / 仅数字 / 仅电池
+_PANEL_THEMES = ("auto", "light", "dark")
 _LANGS         = ("zh", *_i18n.LANGS, "auto")
 # 一律写 "zh-Hans"/"zh-Hant"，读到旧的 "zh" 由 _lang() 自己迁移成 "zh-Hans"，
 # 这里只负责别把它当非法值丢掉（镜像 Windows 侧 state.py 的处理）。
@@ -1249,6 +1250,7 @@ def _load_state():
     state = {"global": "5h", "lang": "auto",
              "bar_services": list(_SERVICES),    # 菜单栏图标显示哪些（不允许全空）
              "panel_services": list(_SERVICES),  # 详情面板显示哪些（允许全空）
+             "panel_theme": "auto",
              "bar_style": "both",                # 菜单栏样式：both/number/battery
              "refresh_min": 1,
              "claude_status_components": list(_CLAUDE_STATUS_DEFAULT),  # 允许全空=不显示状态点
@@ -1300,6 +1302,8 @@ def _load_state():
                 state["panel_services"] = legacy
             if raw.get("bar_style") in _BAR_STYLES:
                 state["bar_style"] = raw["bar_style"]
+            if raw.get("panel_theme") in _PANEL_THEMES:
+                state["panel_theme"] = raw["panel_theme"]
             if raw.get("refresh_min") in _REFRESH_MINS:
                 state["refresh_min"] = raw["refresh_min"]
             if isinstance(raw.get("claude_status_components"), list):
@@ -2195,6 +2199,12 @@ class AiLimitApp(rumps.App):
         self._panel_menu = rumps.MenuItem("")
         self._panel_menu.add(self._panel_claude)
         self._panel_menu.add(self._panel_codex)
+        self._theme_menu = rumps.MenuItem("Panel theme")
+        self._theme_items = {}
+        for theme in _PANEL_THEMES:
+            item = rumps.MenuItem(theme, callback=lambda _, t=theme: self._set_panel_theme(t))
+            self._theme_items[theme] = item
+            self._theme_menu.add(item)
 
         # 开机自启
         self._login_item = rumps.MenuItem(
@@ -2287,6 +2297,7 @@ class AiLimitApp(rumps.App):
             self._mode_menu,
             self._bar_menu,
             self._panel_menu,
+            self._theme_menu,
             None,
             self._lang_menu,
             self._login_item,
@@ -2304,6 +2315,8 @@ class AiLimitApp(rumps.App):
         # NSMenu otherwise shrinks to the longest localized label, so the
         # Chinese and English panels visibly jump between different widths.
         self.menu._menu.setMinimumWidth_(_MENU_MIN_WIDTH)
+        self._update_theme_labels()
+        self._apply_panel_theme()
         self._update_mode_checks()
         self._update_lang_checks()
         self._update_bar_checks()
@@ -3104,6 +3117,7 @@ class AiLimitApp(rumps.App):
         self._update_mode_checks()
         self._update_bar_checks()
         self._update_panel_checks()
+        self._update_theme_labels()
         self._refresh_static_labels()
         self._render()
 
@@ -3516,6 +3530,27 @@ class AiLimitApp(rumps.App):
             "Claude Code" if "claude" in bar else "CodeX"
         )
         self._bar_menu.title = _tr(lang, "菜单栏图标（{summary}）", "選單列圖示（{summary}）", "Menu bar icons ({summary})", summary=summary)
+
+    def _update_theme_labels(self):
+        lang = self._lang()
+        self._theme_menu.title = _tr(lang, "面板主题", "面板主題", "Panel theme")
+        self._theme_items["auto"].title = _tr(lang, "跟随系统", "跟隨系統", "Follow system")
+        self._theme_items["light"].title = _tr(lang, "浅色", "淺色", "Light")
+        self._theme_items["dark"].title = _tr(lang, "深色", "深色", "Dark")
+
+    def _set_panel_theme(self, theme):
+        self._state["panel_theme"] = theme
+        _save_state(self._state)
+        self._apply_panel_theme()
+
+    def _apply_panel_theme(self):
+        theme = self._state["panel_theme"]
+        name = {"light": AppKit.NSAppearanceNameAqua,
+                "dark": AppKit.NSAppearanceNameDarkAqua}.get(theme)
+        # 清除菜单的显式外观，让 AppKit 自动跟随系统后续变化。
+        self.menu._menu.setAppearance_(AppKit.NSAppearance.appearanceNamed_(name) if name else None)
+        for key, item in self._theme_items.items():
+            item.state = int(key == theme)
 
     def _update_panel_checks(self):
         lang = self._lang()

@@ -7,6 +7,10 @@ NAME = '한국어'
 WEEKDAYS = ('월', '화', '수', '목', '금', '토', '일')  # 周一..周日
 
 STRINGS: dict[str, str] = {
+    "Panel theme": "패널 테마",
+    "Follow system": "시스템 설정 따르기",
+    "Light": "밝게",
+    "Dark": "어둡게",
     "Codex usage": "Codex 사용량",
     "Could not save the auth code to Windows Credential Manager: {err}": "인증 코드를 Windows 자격 증명 관리자에 저장하지 못했습니다: {err}",
     "Sending…": "보내는 중…",
@@ -28,7 +32,7 @@ STRINGS: dict[str, str] = {
     "Mail app password": "메일 앱 비밀번호",
     "Could not read Keychain.": "키체인을 읽을 수 없습니다.",
     "Mail settings saved. Open AI Limit to resume monitoring.": "메일 설정을 저장했습니다. 모니터링을 재개하려면 AI Limit를 여세요.",
-    "Mail commands require macOS.": "메일 명령에는 macOS가 필요합니다.",
+    "Mail commands require macOS or Windows.": "메일 명령에는 macOS 또는 Windows가 필요합니다.",
     "Test email sent.": "테스트 이메일을 보냈습니다.",
     "AI Direct Connection Protection": "AI 직접 연결 차단",
     "More": "더 보기",
@@ -310,7 +314,6 @@ STRINGS: dict[str, str] = {
     "Refreshing…": "새로 고치는 중…",
     "More settings": "추가 설정",
     "Claude usage": "Claude 사용량",
-    "Codex analytics": "Codex 분석",
     # ── 账号选择（macOS 菜单） ──
     "The selected Claude account was not found. Pick another in the Claude account menu, or sign in to claude.ai in that browser again": "선택한 Claude 계정을 찾을 수 없습니다. 메뉴의 'Claude 계정'에서 다시 선택하거나 해당 브라우저에서 claude.ai에 다시 로그인하세요",
     "The selected Codex account was not found. Pick another in the Codex account menu, or sign in to chatgpt.com in that browser again": "선택한 Codex 계정을 찾을 수 없습니다. 메뉴의 'Codex 계정'에서 다시 선택하거나 해당 브라우저에서 chatgpt.com에 다시 로그인하세요",

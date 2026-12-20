@@ -19,6 +19,7 @@ _HISTORY_RETENTION_SEC = 2 * 60 * 60
 
 _DISPLAY_MODES = ("5h", "7d")
 _BAR_STYLES    = ("both", "number", "battery")
+_PANEL_THEMES  = ("auto", "light", "dark")
 _LANGS         = ("zh", *usage._i18n.LANGS, "auto")
 # 保留旧值 "zh" 是为了兼容改造前写入的偏好文件（那时只有二态）；新版本
 # 一律写 "zh-Hans"/"zh-Hant"，读到旧的 "zh" 由调用方（ai-limit-tray.py 的
@@ -36,7 +37,7 @@ CODEX_STATUS_DEFAULT = tuple(usage.status_default_selection("codex"))
 # "另一平台或未来版本写入的未知字段"，原样保留、不抹掉。
 _MANAGED_KEYS = {
     "global", "display_windows", "lang", "bar_services", "panel_services",
-    "bar_style", "refresh_min", "claude_status_components",
+    "bar_style", "panel_theme", "refresh_min", "claude_status_components",
     "codex_status_components", "oauth_retry_until",
     "mail_from", "mail_to", "mail_auth_code_saved", "models_seen",
     "mail_pending_early_refresh",
@@ -57,6 +58,7 @@ def load_state() -> dict:
         "bar_services": list(_SERVICES),
         "panel_services": list(_SERVICES),
         "bar_style": "both",
+        "panel_theme": "auto",
         "refresh_min": 1,
         "claude_status_components": list(CLAUDE_STATUS_DEFAULT),
         "codex_status_components": list(CODEX_STATUS_DEFAULT),
@@ -104,6 +106,8 @@ def load_state() -> dict:
                 state["panel_services"] = [s for s in raw["panel_services"] if s in _SERVICES]
             if raw.get("bar_style") in _BAR_STYLES:
                 state["bar_style"] = raw["bar_style"]
+            if raw.get("panel_theme") in _PANEL_THEMES:
+                state["panel_theme"] = raw["panel_theme"]
             if raw.get("refresh_min") in _REFRESH_MINS:
                 state["refresh_min"] = raw["refresh_min"]
             for service in _SERVICES:

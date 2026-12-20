@@ -7,6 +7,10 @@ NAME = '日本語'
 WEEKDAYS = ('月', '火', '水', '木', '金', '土', '日')  # 周一..周日
 
 STRINGS: dict[str, str] = {
+    "Panel theme": "パネルテーマ",
+    "Follow system": "システムに合わせる",
+    "Light": "ライト",
+    "Dark": "ダーク",
     "Codex usage": "Codex 使用状況",
     "Could not save the auth code to Windows Credential Manager: {err}": "認証コードを Windows の資格情報マネージャーに保存できませんでした：{err}",
     "Sending…": "送信中…",
@@ -28,7 +32,7 @@ STRINGS: dict[str, str] = {
     "Mail app password": "メール用アプリパスワード",
     "Could not read Keychain.": "キーチェーンを読み取れませんでした。",
     "Mail settings saved. Open AI Limit to resume monitoring.": "メール設定を保存しました。監視を再開するには AI Limit を開いてください。",
-    "Mail commands require macOS.": "メールコマンドには macOS が必要です。",
+    "Mail commands require macOS or Windows.": "メールコマンドには macOS または Windows が必要です。",
     "Test email sent.": "テストメールを送信しました。",
     "AI Direct Connection Protection": "AI の直接接続をブロック",
     "More": "その他",
@@ -310,7 +314,6 @@ STRINGS: dict[str, str] = {
     "Refreshing…": "更新中…",
     "More settings": "その他の設定",
     "Claude usage": "Claude 使用状況",
-    "Codex analytics": "Codex 分析",
     # ── 账号选择（macOS 菜单） ──
     "The selected Claude account was not found. Pick another in the Claude account menu, or sign in to claude.ai in that browser again": "選択した Claude アカウントが見つかりません。メニューの「Claude アカウント」で選び直すか、そのブラウザで claude.ai に再ログインしてください",
     "The selected Codex account was not found. Pick another in the Codex account menu, or sign in to chatgpt.com in that browser again": "選択した Codex アカウントが見つかりません。メニューの「Codex アカウント」で選び直すか、そのブラウザで chatgpt.com に再ログインしてください",

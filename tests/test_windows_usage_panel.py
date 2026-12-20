@@ -71,6 +71,21 @@ class UsagePanelLanguageTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
+    def test_theme_switch_updates_existing_panel_colors(self):
+        panel = UsagePanel(_TrayStub(), dark=True)
+        codex = {"5h_left": 80, "7d_left": 60, "5h_reset": None, "7d_reset": None}
+        for dark, surface, text, bar in (
+            (False, "#f9f9f9", "#1b1b1b", "#202123"),
+            (True, "#202020", "#f5f5f5", "#f2f2f2"),
+        ):
+            panel.set_dark(dark)
+            panel.set_data(None, codex, None, None, "en", 1)
+            self.assertEqual(panel._palette["surface"], surface)
+            self.assertEqual(panel.refresh_button._color.name(), text)
+            self.assertEqual(panel.codex_link._color.name(), text)
+            self.assertIn(bar, panel.codex.rows[0].progress.styleSheet())
+            self.assertEqual(panel.codex.rows[0].progress.value(), 80)
+
     def test_english_updates_static_links_and_tooltips(self):
         panel = UsagePanel(_TrayStub(), dark=False)
         panel.set_data(None, None, None, None, "en", 1)

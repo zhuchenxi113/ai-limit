@@ -7,6 +7,10 @@ NAME = 'Français'
 WEEKDAYS = ('lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.', 'dim.')  # 周一..周日
 
 STRINGS: dict[str, str] = {
+    "Panel theme": "Thème du panneau",
+    "Follow system": "Suivre le système",
+    "Light": "Clair",
+    "Dark": "Sombre",
     "Codex usage": "Utilisation Codex",
     "Could not save the auth code to Windows Credential Manager: {err}": "Impossible d’enregistrer le code d’autorisation dans le Gestionnaire d’identification Windows : {err}",
     "Sending…": "Envoi…",
@@ -28,7 +32,7 @@ STRINGS: dict[str, str] = {
     "Mail app password": "Mot de passe d’application de la messagerie",
     "Could not read Keychain.": "Impossible de lire le trousseau.",
     "Mail settings saved. Open AI Limit to resume monitoring.": "Paramètres de messagerie enregistrés. Ouvrez AI Limit pour reprendre la surveillance.",
-    "Mail commands require macOS.": "Les commandes de messagerie nécessitent macOS.",
+    "Mail commands require macOS or Windows.": "Les commandes de messagerie nécessitent macOS ou Windows.",
     "Test email sent.": "E-mail de test envoyé.",
     "AI Direct Connection Protection": "Protection contre les connexions directes de l’IA",
     "More": "Plus",
@@ -310,7 +314,6 @@ STRINGS: dict[str, str] = {
     "Refreshing…": "Actualisation…",
     "More settings": "Autres réglages",
     "Claude usage": "Utilisation Claude",
-    "Codex analytics": "Statistiques Codex",
     # ── 账号选择（macOS 菜单） ──
     "The selected Claude account was not found. Pick another in the Claude account menu, or sign in to claude.ai in that browser again": "Le compte Claude sélectionné est introuvable. Choisissez-en un autre dans le menu « Compte Claude » ou reconnectez-vous à claude.ai dans ce navigateur",
     "The selected Codex account was not found. Pick another in the Codex account menu, or sign in to chatgpt.com in that browser again": "Le compte Codex sélectionné est introuvable. Choisissez-en un autre dans le menu « Compte Codex » ou reconnectez-vous à chatgpt.com dans ce navigateur",

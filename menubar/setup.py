@@ -44,8 +44,8 @@ OPTIONS = {
         "CFBundleDisplayName": "AI Limit",
         "CFBundleExecutable": "ai-limit",             # 保持可执行文件名/进程名稳定，不随显示名变化
         "CFBundleIdentifier": "com.zhuchenxi.ai-limit",
-        "CFBundleVersion": "0.3.42",
-        "CFBundleShortVersionString": "0.3.42",
+        "CFBundleVersion": "0.3.43",
+        "CFBundleShortVersionString": "0.3.43",
         "NSHumanReadableCopyright": "© 2026 zhuchenxi",
     },
 }

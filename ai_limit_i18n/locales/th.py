@@ -7,6 +7,10 @@ NAME = 'ไทย'
 WEEKDAYS = ('จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.', 'อา.')  # 周一..周日
 
 STRINGS: dict[str, str] = {
+    "Panel theme": "ธีมแผง",
+    "Follow system": "ตามระบบ",
+    "Light": "สว่าง",
+    "Dark": "มืด",
     "Codex usage": "การใช้งาน Codex",
     "Could not save the auth code to Windows Credential Manager: {err}": "บันทึกรหัสยืนยันลงใน Credential Manager ของ Windows ไม่ได้: {err}",
     "Sending…": "กำลังส่ง…",
@@ -28,7 +32,7 @@ STRINGS: dict[str, str] = {
     "Mail app password": "รหัสผ่านแอปอีเมล",
     "Could not read Keychain.": "ไม่สามารถอ่านพวงกุญแจได้",
     "Mail settings saved. Open AI Limit to resume monitoring.": "บันทึกการตั้งค่าอีเมลแล้ว เปิด AI Limit เพื่อเริ่มตรวจสอบต่อ",
-    "Mail commands require macOS.": "คำสั่งอีเมลต้องใช้ macOS",
+    "Mail commands require macOS or Windows.": "คำสั่งอีเมลต้องใช้ macOS หรือ Windows",
     "Test email sent.": "ส่งอีเมลทดสอบแล้ว",
     "AI Direct Connection Protection": "การป้องกันการเชื่อมต่อ AI โดยตรง",
     "More": "เพิ่มเติม",
@@ -310,7 +314,6 @@ STRINGS: dict[str, str] = {
     "Refreshing…": "กำลังรีเฟรช…",
     "More settings": "การตั้งค่าเพิ่มเติม",
     "Claude usage": "การใช้งาน Claude",
-    "Codex analytics": "วิเคราะห์ Codex",
     # ── 账号选择（macOS 菜单） ──
     "The selected Claude account was not found. Pick another in the Claude account menu, or sign in to claude.ai in that browser again": "ไม่พบบัญชี Claude ที่เลือกไว้ โปรดเลือกใหม่ในเมนู \"บัญชี Claude\" หรือเข้าสู่ระบบ claude.ai ในเบราว์เซอร์นั้นอีกครั้ง",
     "The selected Codex account was not found. Pick another in the Codex account menu, or sign in to chatgpt.com in that browser again": "ไม่พบบัญชี Codex ที่เลือกไว้ โปรดเลือกใหม่ในเมนู \"บัญชี Codex\" หรือเข้าสู่ระบบ chatgpt.com ในเบราว์เซอร์นั้นอีกครั้ง",

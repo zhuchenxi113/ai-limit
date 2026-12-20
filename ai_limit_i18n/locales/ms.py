@@ -8,6 +8,10 @@ NAME = 'Bahasa Melayu'
 WEEKDAYS = ('Isn', 'Sel', 'Rab', 'Kha', 'Jum', 'Sab', 'Ahd')  # 周一..周日
 
 STRINGS: dict[str, str] = {
+    "Panel theme": "Tema panel",
+    "Follow system": "Ikut sistem",
+    "Light": "Cerah",
+    "Dark": "Gelap",
     "Codex usage": "Penggunaan Codex",
     "Could not save the auth code to Windows Credential Manager: {err}": "Gagal menyimpan kod kebenaran ke Pengurus Kredensial Windows: {err}",
     "Sending…": "Menghantar…",
@@ -29,7 +33,7 @@ STRINGS: dict[str, str] = {
     "Mail app password": "Kata laluan aplikasi e-mel",
     "Could not read Keychain.": "Tidak dapat membaca Rantai Kunci.",
     "Mail settings saved. Open AI Limit to resume monitoring.": "Tetapan e-mel disimpan. Buka AI Limit untuk menyambung pemantauan.",
-    "Mail commands require macOS.": "Perintah e-mel memerlukan macOS.",
+    "Mail commands require macOS or Windows.": "Perintah e-mel memerlukan macOS atau Windows.",
     "Test email sent.": "E-mel ujian telah dihantar.",
     "AI Direct Connection Protection": "Perlindungan Sambungan Terus AI",
     "More": "Lagi",
@@ -311,7 +315,6 @@ STRINGS: dict[str, str] = {
     "Refreshing…": "Memuat semula…",
     "More settings": "Tetapan lain",
     "Claude usage": "Penggunaan Claude",
-    "Codex analytics": "Analitik Codex",
     # ── 账号选择（macOS 菜单） ──
     "The selected Claude account was not found. Pick another in the Claude account menu, or sign in to claude.ai in that browser again": "Akaun Claude yang dipilih tidak ditemui. Pilih akaun lain dalam menu \"Akaun Claude\", atau log masuk semula ke claude.ai dalam pelayar itu",
     "The selected Codex account was not found. Pick another in the Codex account menu, or sign in to chatgpt.com in that browser again": "Akaun Codex yang dipilih tidak ditemui. Pilih akaun lain dalam menu \"Akaun Codex\", atau log masuk semula ke chatgpt.com dalam pelayar itu",

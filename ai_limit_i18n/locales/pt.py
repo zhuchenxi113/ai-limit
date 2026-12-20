@@ -7,6 +7,10 @@ NAME = 'Português'
 WEEKDAYS = ('seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom')  # 周一..周日
 
 STRINGS: dict[str, str] = {
+    "Panel theme": "Tema do painel",
+    "Follow system": "Seguir o sistema",
+    "Light": "Claro",
+    "Dark": "Escuro",
     "Codex usage": "Uso do Codex",
     "Could not save the auth code to Windows Credential Manager: {err}": "Não foi possível salvar o código de autorização no Gerenciador de Credenciais do Windows: {err}",
     "Sending…": "Enviando…",
@@ -28,7 +32,7 @@ STRINGS: dict[str, str] = {
     "Mail app password": "Senha de aplicativo para acessar o e-mail",
     "Could not read Keychain.": "Não foi possível ler o chaveiro do macOS.",
     "Mail settings saved. Open AI Limit to resume monitoring.": "Configurações de e-mail salvas. Abra o AI Limit para retomar o monitoramento.",
-    "Mail commands require macOS.": "Os comandos de e-mail exigem macOS.",
+    "Mail commands require macOS or Windows.": "Os comandos de e-mail exigem macOS ou Windows.",
     "Test email sent.": "E-mail de teste enviado.",
     "AI Direct Connection Protection": "Proteção contra conexões diretas de IA",
     "More": "Mais",
@@ -310,7 +314,6 @@ STRINGS: dict[str, str] = {
     "Refreshing…": "Atualizando…",
     "More settings": "Mais configurações",
     "Claude usage": "Uso do Claude",
-    "Codex analytics": "Análises do Codex",
     # ── 账号选择（macOS 菜单） ──
     "The selected Claude account was not found. Pick another in the Claude account menu, or sign in to claude.ai in that browser again": "A conta Claude selecionada não foi encontrada. Escolha outra no menu «Conta do Claude» ou entre novamente em claude.ai nesse navegador",
     "The selected Codex account was not found. Pick another in the Codex account menu, or sign in to chatgpt.com in that browser again": "A conta Codex selecionada não foi encontrada. Escolha outra no menu «Conta do Codex» ou entre novamente em chatgpt.com nesse navegador",

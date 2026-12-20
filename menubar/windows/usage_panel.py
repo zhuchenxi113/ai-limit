@@ -403,16 +403,8 @@ class UsagePanel(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setFixedWidth(_PANEL_MIN_WIDTH)
 
-        self._palette = {
-            "surface": "#202020" if dark else "#f9f9f9",
-            "control": "rgba(255,255,255,18)" if dark else "rgba(255,255,255,220)",
-            "hover": "rgba(255,255,255,30)" if dark else "rgba(0,0,0,11)",
-            "fg": "#f5f5f5" if dark else "#1b1b1b",
-            "secondary": "#b5b5b5" if dark else "#616161",
-            "border": "rgba(255,255,255,24)" if dark else "rgba(0,0,0,24)",
-            "divider": "rgba(255,255,255,18)" if dark else "rgba(0,0,0,18)",
-            "track": "rgba(255,255,255,26)" if dark else "rgba(0,0,0,16)",
-        }
+        self._palette = {}
+        self._update_palette(dark)
 
         self._layout = QVBoxLayout(self)
         self._update_content_margins()
@@ -466,6 +458,35 @@ class UsagePanel(QWidget):
         self.version.setObjectName("secondary")
         self._layout.addWidget(self.version)
         self._apply_style()
+
+    def _update_palette(self, dark: bool) -> None:
+        # Status links and quota rows share this dictionary.
+        self._palette.update({
+            "surface": "#202020" if dark else "#f9f9f9",
+            "control": "rgba(255,255,255,18)" if dark else "rgba(255,255,255,220)",
+            "hover": "rgba(255,255,255,30)" if dark else "rgba(0,0,0,11)",
+            "fg": "#f5f5f5" if dark else "#1b1b1b",
+            "secondary": "#b5b5b5" if dark else "#616161",
+            "border": "rgba(255,255,255,24)" if dark else "rgba(0,0,0,24)",
+            "divider": "rgba(255,255,255,18)" if dark else "rgba(0,0,0,18)",
+            "track": "rgba(255,255,255,26)" if dark else "rgba(0,0,0,16)",
+        })
+
+    def set_dark(self, dark: bool) -> None:
+        if dark == self._dark:
+            return
+        self._dark = dark
+        self._update_palette(dark)
+        for button in (self.refresh_button, self.more_button, self.claude_link, self.codex_link):
+            button._color = QColor(self._palette["fg"])
+            button.update()
+        self.codex._color = "#f2f2f2" if dark else "#202123"
+        for section in (self.claude, self.codex):
+            section.status.prefix.setStyleSheet("")
+        self._apply_style()
+        self.update()
+        if self.isVisible():
+            _apply_windows_surface(self, dark)
 
     def _update_content_margins(self) -> None:
         top = 12 + (_TAIL_HEIGHT if self._tail_side == "top" else 0)

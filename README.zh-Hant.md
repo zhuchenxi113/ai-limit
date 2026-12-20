@@ -12,6 +12,8 @@ GitHub 下載：https://github.com/zhuchenxi113/ai-limit/releases
 
 ## macOS 選單列 App
 
+點擊選單列中的 AI Limit，在「面板主題」中選擇「跟隨系統」「淺色」或「深色」。重新啟動後保留選擇。
+
 常駐選單列，即時顯示剩餘額度，無需開啟終端機。由於直接在選單列顯示文字資料，佔用空間較大，建議搭配 Bartender 等工具整理選單列。
 
 ![選單列截圖](docs/screenshot-menubar.png)
@@ -119,9 +121,11 @@ Windows 版用兩個緊湊的工作列圖示分別顯示 Claude Code 和 CodeX �
 
 Windows 切換深色/淺色模式後，圖示會立即按新工作列主題重繪；檔案總管重建通知區域後，圖示也會自動恢復。Claude 數字根據橙色額度填滿分成淺白/橙色兩區，CodeX 數字根據黑白填滿分成黑/白兩區，確保小尺寸下仍有清晰對比。
 
+在工作列選單或面板的「更多設定」中選擇「面板主題」，即可設定跟隨系統、淺色或深色，重新啟動後仍會保留所選主題。
+
 **安裝**
 
-Windows 安裝程式和獨立命令列可從 [GitHub v0.3.27](https://github.com/zhuchenxi113/ai-limit/releases/tag/v0.3.27) 或 [Gitee v0.3.27](https://gitee.com/zhuchenxi113/ai-limit/releases/tag/v0.3.27) 下載。安裝程式使用目前使用者範圍的可見安裝精靈，不需要系統管理員權限。
+Windows 安裝程式和獨立命令列可從最新的 [GitHub Release](https://github.com/zhuchenxi113/ai-limit/releases/latest) 或 [Gitee Release](https://gitee.com/zhuchenxi113/ai-limit/releases) 下載。安裝程式使用目前使用者範圍的可見安裝精靈，不需要系統管理員權限。
 
 > 目前 Windows 版本尚無 Authenticode 程式碼簽署憑證，Windows 可能顯示「未知發行者」或 SmartScreen 警告。未簽署版本出現該提示屬於預期現象；如果檔名或下載來源不符合預期，請勿繼續安裝。
 

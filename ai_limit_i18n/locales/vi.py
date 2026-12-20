@@ -7,6 +7,10 @@ NAME = 'Tiếng Việt'
 WEEKDAYS = ('T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN')  # 周一..周日
 
 STRINGS: dict[str, str] = {
+    "Panel theme": "Giao diện bảng",
+    "Follow system": "Theo hệ thống",
+    "Light": "Sáng",
+    "Dark": "Tối",
     "Codex usage": "Mức dùng Codex",
     "Could not save the auth code to Windows Credential Manager: {err}": "Không thể lưu mã xác thực vào Credential Manager của Windows: {err}",
     "Sending…": "Đang gửi…",
@@ -28,7 +32,7 @@ STRINGS: dict[str, str] = {
     "Mail app password": "Mật khẩu ứng dụng email",
     "Could not read Keychain.": "Không thể đọc Chuỗi khóa.",
     "Mail settings saved. Open AI Limit to resume monitoring.": "Đã lưu cài đặt email. Mở AI Limit để tiếp tục giám sát.",
-    "Mail commands require macOS.": "Các lệnh email yêu cầu macOS.",
+    "Mail commands require macOS or Windows.": "Các lệnh email yêu cầu macOS hoặc Windows.",
     "Test email sent.": "Đã gửi email thử.",
     "AI Direct Connection Protection": "Bảo vệ khỏi kết nối AI trực tiếp",
     "More": "Thêm",
@@ -310,7 +314,6 @@ STRINGS: dict[str, str] = {
     "Refreshing…": "Đang làm mới…",
     "More settings": "Cài đặt khác",
     "Claude usage": "Mức dùng Claude",
-    "Codex analytics": "Phân tích Codex",
     # ── 账号选择（macOS 菜单） ──
     "The selected Claude account was not found. Pick another in the Claude account menu, or sign in to claude.ai in that browser again": "Không tìm thấy tài khoản Claude đã chọn. Hãy chọn tài khoản khác trong menu «Tài khoản Claude» hoặc đăng nhập lại claude.ai trên trình duyệt đó",
     "The selected Codex account was not found. Pick another in the Codex account menu, or sign in to chatgpt.com in that browser again": "Không tìm thấy tài khoản Codex đã chọn. Hãy chọn tài khoản khác trong menu «Tài khoản Codex» hoặc đăng nhập lại chatgpt.com trên trình duyệt đó",

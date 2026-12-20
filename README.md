@@ -12,6 +12,8 @@ If you find it useful, a Star would be appreciated: [GitHub](https://github.com/
 
 ## macOS Menu Bar App
 
+Click AI Limit in the menu bar and choose **Panel theme** → **Follow system**, **Light**, or **Dark**. The app remembers your choice after a restart.
+
 Lives in the menu bar, shows live quota at a glance — no terminal needed. Because it displays text data directly in the menu bar, it takes up more space than a typical icon-only app; a menu bar manager like Bartender is recommended.
 
 ![Menu bar screenshot](docs/screenshot-menubar.png)
@@ -110,9 +112,11 @@ Tray icons: <img src="docs/screenshot-windows-tray-icons-v0326.png" width="90" a
 
 The icons redraw immediately when Windows switches between light and dark modes, and recover if Explorer rebuilds the notification area. Claude digits use a white/orange split for contrast against the orange quota fill, while Codex digits use a black/white split against its monochrome fill.
 
+Open the tray menu or the panel's More settings menu and choose **Panel theme** to set Follow system, Light, or Dark. The preference is saved across restarts.
+
 **Install**
 
-The current Windows installer and standalone CLI are in [v0.3.27 on GitHub](https://github.com/zhuchenxi113/ai-limit/releases/tag/v0.3.27) and [Gitee](https://gitee.com/zhuchenxi113/ai-limit/releases/tag/v0.3.27). The installer uses a visible, per-user setup wizard and does not require administrator access.
+Download the Windows installer and standalone CLI from the latest [GitHub Release](https://github.com/zhuchenxi113/ai-limit/releases/latest) or [Gitee Release](https://gitee.com/zhuchenxi113/ai-limit/releases). The installer uses a visible, per-user setup wizard and does not require administrator access.
 
 > The current Windows build does not have an Authenticode certificate. Windows may show **Unknown publisher** or a SmartScreen warning. This is expected for the unsigned release; do not continue if the filename or download source is unexpected.
 

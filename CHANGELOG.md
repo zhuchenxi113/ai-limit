@@ -2,6 +2,15 @@
 
 All notable user-facing changes to AI Limit are documented here.
 
+## 0.3.43
+
+- Choose Follow system, Light, or Dark for the panel on macOS and Windows. The setting persists across restarts and leaves menu bar and tray icons unchanged.
+
+## 0.3.42
+
+- macOS and Windows share a release version and include installers for both platforms.
+- The macOS build excludes the Windows-only module namespace.
+
 ## 0.3.41
 
 - Windows adds a tray dialog for direct connection protection, status warnings and repair of missing rules. Protection remains off by default.
